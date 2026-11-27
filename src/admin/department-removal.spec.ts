@@ -1,10 +1,6 @@
 import { restoreDepartment } from './department-lifecycle';
 import { describe, it, expect, jest, afterEach } from '@jest/globals';
-import {
-  changeDepartment,
-  currentBusinessShift,
-  departmentClosureCheck,
-} from './department-lifecycle';
+import { changeDepartment, currentBusinessShift } from './department-lifecycle';
 afterEach(() => {
   jest.useRealTimers();
 });

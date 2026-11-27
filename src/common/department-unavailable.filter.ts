@@ -8,14 +8,10 @@ export class DepartmentUnavailableFilter extends BaseExceptionFilter {
   }
   catch(exception: QueryFailedError, host: ArgumentsHost) {
     if ((exception.driverError as { constraint?: string }).constraint === 'department_available') {
-      host
-        .switchToHttp()
-        .getResponse()
-        .status(409)
-        .json({
-          statusCode: 409,
-          message: 'Phòng đang tạm dừng hoặc đã lưu trữ; không nhận công việc mới.',
-        });
+      host.switchToHttp().getResponse().status(409).json({
+        statusCode: 409,
+        message: 'Phòng đang tạm dừng hoặc đã lưu trữ; không nhận công việc mới.',
+      });
       return;
     }
     super.catch(exception, host);
