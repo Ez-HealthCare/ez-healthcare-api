@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsArray, IsBoolean, IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { IsArray, IsBoolean, IsNotEmpty, IsOptional, IsString, IsInt, Min } from 'class-validator';
 import { RecordVitalsDto } from './record-vitals.dto';
 
 export class RecordIntakeDto extends RecordVitalsDto {
@@ -7,6 +7,20 @@ export class RecordIntakeDto extends RecordVitalsDto {
   @IsNotEmpty()
   @IsString()
   chiefComplaint: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  declarationRevision?: number;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  symptomCodes?: string[];
+
+  @IsOptional()
+  @IsBoolean()
+  noCurrentSymptoms?: boolean;
 
   @ApiPropertyOptional()
   @IsOptional()

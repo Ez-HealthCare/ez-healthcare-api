@@ -1,3 +1,5 @@
+import { APP_FILTER } from '@nestjs/core';
+import { DepartmentUnavailableFilter } from './common/department-unavailable.filter';
 import { Module } from '@nestjs/common';
 import { ApiConfigModule } from './config/api-config.module';
 import { AppController } from './app.controller';
@@ -12,7 +14,6 @@ import { ParaclinicalModule } from './paraclinical/paraclinical.module';
 import { AdminModule } from './admin/admin.module';
 import { AuditModule } from './common/audit.module';
 import { NotificationModule } from './notification/notification.module';
-import { ReceptionRequestModule } from './reception-request/reception-request.module';
 
 @Module({
   imports: [
@@ -25,11 +26,10 @@ import { ReceptionRequestModule } from './reception-request/reception-request.mo
     DepartmentModule,
     TriageModule,
     VisitModule,
-    ReceptionRequestModule,
     ParaclinicalModule,
     AdminModule,
   ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [{ provide: APP_FILTER, useClass: DepartmentUnavailableFilter }, AppService],
 })
 export class AppModule {}

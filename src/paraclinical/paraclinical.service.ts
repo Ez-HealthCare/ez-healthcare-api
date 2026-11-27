@@ -1,5 +1,6 @@
 import {
   ConflictException,
+  BadRequestException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -28,25 +29,46 @@ export class ParaclinicalService {
     private readonly departmentRepository: Repository<Department>,
   ) {}
 
-  async getWorklist(departmentCode?: string) {
+  async getWorklist(departmentCode?: string, completed = false) {
     const query = this.stepRepository
       .createQueryBuilder('step')
       .leftJoinAndSelect('step.visit', 'visit')
       .leftJoinAndSelect('visit.patient', 'patient')
       .leftJoinAndSelect('step.department', 'dept')
+      .leftJoinAndSelect('step.prerequisiteStep', 'prerequisite')
+      .leftJoinAndSelect('step.order', 'clinical_order')
       .where('step.isReExam = false')
       .andWhere('step.status IN (:...statuses)', {
-        statuses: [StepStatus.WAITING, StepStatus.IN_PROGRESS, StepStatus.PENDING],
+        statuses: completed
+          ? [StepStatus.COMPLETED]
+          : [StepStatus.WAITING, StepStatus.IN_PROGRESS, StepStatus.PENDING],
       });
 
+    if (!completed)
+      query.andWhere('visit.status = :activeStatus', {
+        activeStatus: VisitStatus.PARACLINICAL_PENDING,
+      });
+    if (completed) query.take(200);
     if (departmentCode) {
       query.andWhere('dept.code = :departmentCode', { departmentCode });
     }
 
-    const steps = await query.orderBy('step.created_at', 'ASC').getMany();
+    const steps = await query
+      .orderBy(completed ? 'step.updated_at' : 'step.created_at', completed ? 'DESC' : 'ASC')
+      .getMany();
 
     return steps.map((s) => ({
       stepId: s.id,
+      createdAt: s.createdAt,
+      updatedAt: s.updatedAt,
+      prerequisiteStepId: s.prerequisiteStepId,
+      prerequisiteStatus: s.prerequisiteStep?.status ?? null,
+      workingDiagnosis: s.order?.workingDiagnosis,
+      doctorNotes: s.order?.doctorNotes,
+      canSubmitResult:
+        !completed &&
+        s.visit?.status === VisitStatus.PARACLINICAL_PENDING &&
+        (!s.prerequisiteStepId || s.prerequisiteStep?.status === StepStatus.COMPLETED),
       sequenceOrder: s.sequenceOrder,
       status: s.status,
       departmentCode: s.department?.code,
@@ -63,6 +85,10 @@ export class ParaclinicalService {
   }
 
   async submitResult(stepId: string, dto: SubmitResultDto, technicianId: string) {
+    if (!dto.findings?.trim() && !Object.keys(dto.quantitativeValues ?? {}).length)
+      throw new BadRequestException('Nhập chỉ số hoặc nội dung kết quả.');
+    if (dto.isPanicValue && !dto.panicAlertDetails?.trim())
+      throw new BadRequestException('Nhập chi tiết cảnh báo nguy cấp.');
     const reference = await this.stepRepository.findOneBy({ id: stepId });
     if (!reference) throw new NotFoundException('Paraclinical order step not found');
     return this.stepRepository.manager.transaction(async (manager) => {

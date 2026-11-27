@@ -1,3 +1,5 @@
+import { ReceptionRequest } from '../reception-request/entities/reception-request.entity';
+import { VisitSymptomsService } from './visit-symptoms.service';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { Visit } from './entities/visit.entity';
@@ -41,12 +43,14 @@ import { AppointmentService } from '../appointment/appointment.service';
       ReceptionDeskShift,
       ReceptionEtaForecast,
       Appointment,
+      ReceptionRequest,
     ]),
     TriageModule,
     NotificationModule,
   ],
   controllers: [VisitController],
   providers: [
+    VisitSymptomsService,
     VisitService,
     QueueTicketService,
     ReceptionService,

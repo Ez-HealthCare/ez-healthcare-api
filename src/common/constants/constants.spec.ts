@@ -23,7 +23,11 @@ function clinicalService(redFlag = false) {
     currentDepartmentId: '',
     currentDoctorId: 'doctor-1',
   };
-  const departments = Object.values(DEPARTMENT_CODES).map((code) => ({ id: code, code }));
+  const departments = Object.values(DEPARTMENT_CODES).map((code) => ({
+    id: code,
+    code,
+    isActive: true,
+  }));
   const savedSteps: any[] = [];
   const rules = { find: async () => (redFlag ? [{ symptomCode: 'STAT' }] : []) };
   const service = new TriageDagService(
@@ -50,6 +54,22 @@ function clinicalService(redFlag = false) {
     } as any,
     rules as any,
   );
+  const runtime = service as any;
+  runtime.visitRepository.manager = {
+    transaction: async (run: any) =>
+      run({
+        getRepository: (entity: any) =>
+          (
+            ({
+              Visit: runtime.visitRepository,
+              VisitOrder: runtime.orderRepository,
+              VisitStep: runtime.stepRepository,
+              Department: runtime.departmentRepository,
+              TriageRule: runtime.ruleRepository,
+            }) as any
+          )[entity.name],
+      }),
+  };
   return { service, visit };
 }
 
@@ -100,14 +120,11 @@ describe('Extracted constants used by production code', () => {
     expect(emergency.visit.currentDepartmentId).toBe('P.001');
   });
 
-  it('uses the same fallback department and elderly threshold in triage recommendations', async () => {
-    const controller = new TriageController(
-      { find: async () => [] } as any,
-      { findOne: async ({ where }: any) => ({ code: where.code }) } as any,
-    );
-    expect((await controller.recommend({ symptoms: [], age: 79 })).isElderlyPriority).toBe(false);
+  it('does not turn missing symptom evidence into a default clinical recommendation', async () => {
+    const controller = new TriageController({ find: async () => [] } as any);
     const result = await controller.recommend({ symptoms: [], age: 80 });
-    expect(result.isElderlyPriority).toBe(true);
-    expect(result.recommendedDepartment?.code).toBe('P.102');
+    expect(result.status).toBe('INSUFFICIENT_DATA');
+    expect(result.recommendedDepartment).toBeNull();
+    expect(result.evidence).toEqual([]);
   });
 });

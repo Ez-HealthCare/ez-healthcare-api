@@ -1,11 +1,18 @@
 import {
+  changeDepartment,
+  departmentClosureCheck,
+  restoreDepartment,
+} from './department-lifecycle';
+import { isPastAdminShift } from './schedule-policy';
+import { updateManagedAccount } from './account-governance';
+import {
   BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, QueryFailedError, Repository } from 'typeorm';
+import { Not, IsNull, QueryFailedError, Repository } from 'typeorm';
 import * as bcrypt from 'bcrypt';
 import { Role } from '../user/enums/role.enum';
 import { RoomType } from '../department/enums/room-type.enum';
@@ -21,6 +28,7 @@ import { Visit } from '../visit/entities/visit.entity';
 import { VisitVital } from '../visit/entities/visit-vital.entity';
 import { ReceptionEtaForecast } from '../visit/entities/reception-eta-forecast.entity';
 import { ReceptionDeskShift } from '../visit/entities/reception-desk-shift.entity';
+import { VN_OFFSET_MS } from '../common/constants/clinical.constants';
 import { AuditService } from '../common/audit.service';
 import { CreateDepartmentDto } from './dto/create-department.dto';
 import { CreateScheduleDto } from './dto/create-schedule.dto';
@@ -37,6 +45,18 @@ import { UpdateTriageRuleDto } from './dto/update-triage-rule.dto';
 import { CreateReceptionShiftDto } from './dto/create-reception-shift.dto';
 
 type Actor = { id: string; role: Role };
+
+function businessDateBoundary(date: string, nextDay = false) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    const timestamp = new Date(date);
+    if (nextDay) timestamp.setHours(24, 0, 0, 0);
+    return timestamp;
+  }
+
+  const midnight = new Date(`${date}T00:00:00.000Z`);
+  if (nextDay) midnight.setUTCDate(midnight.getUTCDate() + 1);
+  return new Date(midnight.getTime() - VN_OFFSET_MS);
+}
 
 function escapeCsv(val: any): string {
   if (val === null || val === undefined) return '';
@@ -98,7 +118,7 @@ export class AdminService {
       qb.andWhere('user.isActive = :isActive', { isActive: query.isActive });
     }
 
-    qb.orderBy('user.createdAt', 'DESC');
+    qb.orderBy({ 'user.createdAt': 'DESC', 'user.id': 'DESC' });
 
     const page = query.page || 1;
     const limit = query.limit || 20;
@@ -116,6 +136,11 @@ export class AdminService {
   }
 
   async createStaffUser(dto: CreateStaffUserDto, actor: Actor) {
+    if (![Role.DOCTOR, Role.NURSE, Role.RECEPTIONIST, Role.LAB_TECHNICIAN].includes(dto.role)) {
+      throw new BadRequestException(
+        'Tạo tài khoản nhân viên trước; cấp quyền Admin qua thao tác riêng có xác nhận và lý do. Không tạo Patient qua chức năng nhân viên.',
+      );
+    }
     const email = dto.email.trim().toLowerCase();
 
     const existingEmail = await this.userRepository.findOne({ where: { email } });
@@ -183,79 +208,17 @@ export class AdminService {
   }
 
   async updateStaffUser(id: string, dto: UpdateStaffUserDto, actor: Actor) {
-    const user = await this.userRepository.findOne({ where: { id } });
-    if (!user) throw new NotFoundException(`Không tìm thấy người dùng với ID ${id}`);
-
-    if (dto.phone?.trim() && dto.phone.trim() !== user.phone) {
-      const phone = dto.phone.trim();
-      const existing = await this.userRepository.findOne({ where: { phone } });
-      if (existing && existing.id !== id) {
-        throw new ConflictException(`Số điện thoại ${phone} đã được sử dụng bởi người dùng khác.`);
-      }
-      user.phone = phone;
-    }
-
-    if (dto.nationalId?.trim() && dto.nationalId.trim() !== user.nationalId) {
-      const nationalId = dto.nationalId.trim();
-      const existing = await this.userRepository.findOne({ where: { nationalId } });
-      if (existing && existing.id !== id) {
-        throw new ConflictException(`CCCD/CMND ${nationalId} đã tồn tại trong hệ thống.`);
-      }
-      user.nationalId = nationalId;
-    }
-
-    if (dto.name?.trim()) user.name = dto.name.trim();
-    if (dto.role) user.role = dto.role;
-    if (dto.gender !== undefined) user.gender = dto.gender;
-    if (dto.isActive !== undefined) user.isActive = dto.isActive;
-
-    const saved = await this.userRepository.save(user);
-
-    await this.audit.log({
-      action: 'UPDATE_STAFF_USER',
-      actorId: actor.id,
-      actorRole: actor.role,
-      targetEntityType: 'User',
-      targetEntityId: user.id,
-      metadata: {
-        updates: dto,
-      },
-    });
-
-    const result = { ...saved } as Partial<User>;
-    delete result.password;
-    return result;
+    return updateManagedAccount(this.userRepository, this.audit, id, dto, actor);
   }
 
   async toggleUserStatus(id: string, isActive: boolean, actor: Actor) {
-    const user = await this.userRepository.findOne({ where: { id } });
-    if (!user) throw new NotFoundException(`Không tìm thấy người dùng với ID ${id}`);
-
-    if (user.id === actor.id && !isActive) {
-      throw new BadRequestException(
-        'Quản trị viên không thể tự vô hiệu hóa tài khoản của chính mình.',
-      );
-    }
-
-    user.isActive = isActive;
-    await this.userRepository.save(user);
-
-    if (!isActive) {
-      await this.sessionRepository.update(
-        { userId: id, revokedAt: IsNull() },
-        { revokedAt: new Date() },
-      );
-    }
-
-    await this.audit.log({
-      action: 'TOGGLE_USER_STATUS',
-      actorId: actor.id,
-      actorRole: actor.role,
-      targetEntityType: 'User',
-      targetEntityId: user.id,
-      metadata: { isActive },
-    });
-
+    const user = await updateManagedAccount(
+      this.userRepository,
+      this.audit,
+      id,
+      { isActive },
+      actor,
+    );
     return {
       message: isActive
         ? 'Đã kích hoạt tài khoản'
@@ -294,8 +257,9 @@ export class AdminService {
   // DEPARTMENT MANAGEMENT
   // ---------------------------------------------------------
 
-  async listDepartments() {
+  async listDepartments(archived = false) {
     return await this.departmentRepository.find({
+      where: { archivedAt: archived ? Not(IsNull()) : IsNull() },
       order: { floor: 'ASC', code: 'ASC' },
     });
   }
@@ -321,29 +285,24 @@ export class AdminService {
     return await this.departmentRepository.save(dept);
   }
 
+  async restoreDepartment(id: string, actor: Actor) {
+    return restoreDepartment(this.departmentRepository, this.audit, id, actor);
+  }
+
+  async deleteDepartment(id: string, actor: Actor) {
+    return changeDepartment(this.departmentRepository, this.audit, id, {}, actor, true);
+  }
+
   async updateDepartment(id: string, dto: UpdateDepartmentDto, actor: Actor) {
-    const dept = await this.departmentRepository.findOne({ where: { id } });
-    if (!dept) throw new NotFoundException(`Không tìm thấy phòng khoa với ID ${id}`);
+    return changeDepartment(this.departmentRepository, this.audit, id, dto, actor);
+  }
 
-    if (dto.name?.trim()) dept.name = dto.name.trim();
-    if (dto.roomType) dept.roomType = dto.roomType;
-    if (dto.floor !== undefined) dept.floor = dto.floor;
-    if (dto.avgServiceTimeMin !== undefined) dept.avgServiceTimeMin = dto.avgServiceTimeMin;
-    if (dto.maxQuotaPerSlot !== undefined) dept.maxQuotaPerSlot = dto.maxQuotaPerSlot;
-    if (dto.isActive !== undefined) dept.isActive = dto.isActive;
-
-    const saved = await this.departmentRepository.save(dept);
-
-    await this.audit.log({
-      action: 'UPDATE_DEPARTMENT',
-      actorId: actor.id,
-      actorRole: actor.role,
-      targetEntityType: 'Department',
-      targetEntityId: dept.id,
-      metadata: { updates: dto },
+  async checkDepartmentClosure(id: string) {
+    return this.departmentRepository.manager.transaction(async (manager) => {
+      const room = await manager.getRepository(Department).findOne({ where: { id } });
+      if (!room) throw new NotFoundException('Không tìm thấy phòng.');
+      return departmentClosureCheck(manager, room);
     });
-
-    return saved;
   }
 
   // ---------------------------------------------------------
@@ -376,6 +335,8 @@ export class AdminService {
     });
     if (!dept) throw new NotFoundException(`Department ${dto.departmentCode} not found.`);
 
+    if (!dept.isActive || dept.archivedAt)
+      throw new ConflictException('Không thể phân ca cho phòng tạm dừng hoặc đã lưu trữ.');
     if (dept.roomType !== RoomType.CONSULTATION) {
       throw new BadRequestException(
         'Bác sĩ chỉ có thể được xếp lịch vào Phòng Khám bệnh (CONSULTATION).',
@@ -444,6 +405,9 @@ export class AdminService {
     });
     if (!schedule) throw new NotFoundException(`Không tìm thấy lịch trực với ID ${id}`);
 
+    if (isPastAdminShift(schedule.shiftDate, schedule.shiftType)) {
+      throw new ConflictException('Không thể hủy phân công ca đã kết thúc.');
+    }
     await this.scheduleRepository.delete(id);
 
     await this.audit.log({
@@ -552,6 +516,9 @@ export class AdminService {
     });
     if (!shift) throw new NotFoundException(`Không tìm thấy ca trực quầy với ID ${id}`);
 
+    if (isPastAdminShift(shift.businessDate, shift.shiftType)) {
+      throw new ConflictException('Không thể hủy phân công ca đã kết thúc.');
+    }
     await this.receptionShiftRepository.delete(id);
 
     await this.audit.log({
@@ -592,7 +559,7 @@ export class AdminService {
     });
 
     const [totalDepartments, activeDepartments, totalSchedules, totalVisits] = await Promise.all([
-      this.departmentRepository.count(),
+      this.departmentRepository.count({ where: { archivedAt: IsNull() } }),
       this.departmentRepository.count({ where: { isActive: true } }),
       this.scheduleRepository.count(),
       this.visitRepository.count(),
@@ -790,10 +757,13 @@ export class AdminService {
 
     if (query.search?.trim()) {
       const term = `%${query.search.trim()}%`;
-      qb.andWhere('(log.targetEntityType ILIKE :term OR log.action ILIKE :term)', { term });
+      qb.andWhere(
+        '(log.targetEntityType ILIKE :term OR log.action ILIKE :term OR CAST(log.targetEntityId AS text) ILIKE :term OR CAST(log.metadata AS text) ILIKE :term)',
+        { term },
+      );
     }
 
-    qb.orderBy('log.createdAt', 'DESC');
+    qb.orderBy({ 'log.createdAt': 'DESC', 'log.id': 'DESC' });
 
     const page = query.page || 1;
     const limit = query.limit || 20;
@@ -820,12 +790,14 @@ export class AdminService {
       .leftJoinAndSelect('visit.vital', 'vital');
 
     if (query.startDate) {
-      qb.andWhere('visit.createdAt >= :startDate', { startDate: new Date(query.startDate) });
+      qb.andWhere('visit.createdAt >= :startDate', {
+        startDate: businessDateBoundary(query.startDate),
+      });
     }
     if (query.endDate) {
-      const end = new Date(query.endDate);
-      end.setHours(23, 59, 59, 999);
-      qb.andWhere('visit.createdAt <= :endDate', { endDate: end });
+      qb.andWhere('visit.createdAt < :endDate', {
+        endDate: businessDateBoundary(query.endDate, true),
+      });
     }
     if (query.departmentId) {
       qb.andWhere('(visit.initialDepartmentId = :deptId OR visit.currentDepartmentId = :deptId)', {
@@ -862,12 +834,14 @@ export class AdminService {
 
     const qb = this.visitRepository.createQueryBuilder('visit');
     if (query.startDate) {
-      qb.andWhere('visit.createdAt >= :startDate', { startDate: new Date(query.startDate) });
+      qb.andWhere('visit.createdAt >= :startDate', {
+        startDate: businessDateBoundary(query.startDate),
+      });
     }
     if (query.endDate) {
-      const end = new Date(query.endDate);
-      end.setHours(23, 59, 59, 999);
-      qb.andWhere('visit.createdAt <= :endDate', { endDate: end });
+      qb.andWhere('visit.createdAt < :endDate', {
+        endDate: businessDateBoundary(query.endDate, true),
+      });
     }
 
     const visits = await qb.getMany();
@@ -904,12 +878,14 @@ export class AdminService {
   async getEtaPerformance(query: AdminReportsQueryDto) {
     const qb = this.etaForecastRepository.createQueryBuilder('forecast');
     if (query.startDate) {
-      qb.andWhere('forecast.queuedAt >= :startDate', { startDate: new Date(query.startDate) });
+      qb.andWhere('forecast.queuedAt >= :startDate', {
+        startDate: businessDateBoundary(query.startDate),
+      });
     }
     if (query.endDate) {
-      const end = new Date(query.endDate);
-      end.setHours(23, 59, 59, 999);
-      qb.andWhere('forecast.queuedAt <= :endDate', { endDate: end });
+      qb.andWhere('forecast.queuedAt < :endDate', {
+        endDate: businessDateBoundary(query.endDate, true),
+      });
     }
 
     const forecasts = await qb.getMany();
@@ -1006,12 +982,14 @@ export class AdminService {
       .innerJoinAndSelect('vital.visit', 'visit');
 
     if (query.startDate) {
-      qb.andWhere('vital.createdAt >= :startDate', { startDate: new Date(query.startDate) });
+      qb.andWhere('vital.createdAt >= :startDate', {
+        startDate: businessDateBoundary(query.startDate),
+      });
     }
     if (query.endDate) {
-      const end = new Date(query.endDate);
-      end.setHours(23, 59, 59, 999);
-      qb.andWhere('vital.createdAt <= :endDate', { endDate: end });
+      qb.andWhere('vital.createdAt < :endDate', {
+        endDate: businessDateBoundary(query.endDate, true),
+      });
     }
 
     const vitals = await qb.getMany();
@@ -1067,12 +1045,14 @@ export class AdminService {
       .orderBy('visit.createdAt', 'DESC');
 
     if (query.startDate) {
-      qb.andWhere('visit.createdAt >= :startDate', { startDate: new Date(query.startDate) });
+      qb.andWhere('visit.createdAt >= :startDate', {
+        startDate: businessDateBoundary(query.startDate),
+      });
     }
     if (query.endDate) {
-      const end = new Date(query.endDate);
-      end.setHours(23, 59, 59, 999);
-      qb.andWhere('visit.createdAt <= :endDate', { endDate: end });
+      qb.andWhere('visit.createdAt < :endDate', {
+        endDate: businessDateBoundary(query.endDate, true),
+      });
     }
     if (query.departmentId) {
       qb.andWhere('(visit.initialDepartmentId = :deptId OR visit.currentDepartmentId = :deptId)', {

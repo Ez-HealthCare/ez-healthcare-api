@@ -1,10 +1,9 @@
+import { recommendSymptoms } from '../visit/symptom-workflow';
 import { Body, Controller, Get, HttpCode, HttpStatus, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { TriageRule } from './entities/triage-rule.entity';
-import { Department } from '../department/entities/department.entity';
-import { DEPARTMENT_CODES, ELDERLY_PRIORITY_AGE } from '../common/constants/clinical.constants';
 import { RecommendTriageDto } from './dto/recommend-triage.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -20,8 +19,6 @@ export class TriageController {
   constructor(
     @InjectRepository(TriageRule)
     private readonly ruleRepository: Repository<TriageRule>,
-    @InjectRepository(Department)
-    private readonly departmentRepository: Repository<Department>,
   ) {}
 
   @Get('rules')
@@ -44,46 +41,6 @@ export class TriageController {
       order: { priorityWeight: 'DESC' },
     });
 
-    const symptoms = dto.symptoms || [];
-
-    // 1. Red Flag check
-    for (const rule of rules) {
-      if (rule.isRedFlag && symptoms.includes(rule.symptomCode)) {
-        return {
-          isRedFlag: true,
-          recommendedDepartment: rule.targetDepartment,
-          matchedRule: rule,
-          urgencyLevel: 'STAT_EMERGENCY',
-          message:
-            'CRITICAL ALERT: Patient displays high-risk symptoms requiring immediate emergency care.',
-        };
-      }
-    }
-
-    // 2. Standard rule matching by highest priority weight
-    for (const rule of rules) {
-      if (symptoms.includes(rule.symptomCode)) {
-        return {
-          isRedFlag: false,
-          recommendedDepartment: rule.targetDepartment,
-          matchedRule: rule,
-          urgencyLevel: 'ROUTINE',
-          isElderlyPriority: (dto.age ?? 0) >= ELDERLY_PRIORITY_AGE,
-          message: `Recommended clinic based on matched symptom: ${rule.symptomName}`,
-        };
-      }
-    }
-
-    // 3. Fallback: General Internal Medicine (P.102)
-    const defaultClinic = await this.departmentRepository.findOne({
-      where: { code: DEPARTMENT_CODES.GENERAL_MEDICINE },
-    });
-    return {
-      isRedFlag: false,
-      recommendedDepartment: defaultClinic,
-      urgencyLevel: 'ROUTINE',
-      isElderlyPriority: (dto.age ?? 0) >= ELDERLY_PRIORITY_AGE,
-      message: 'Default recommendation: General Internal Medicine Clinic',
-    };
+    return recommendSymptoms(dto.symptoms ?? [], rules);
   }
 }

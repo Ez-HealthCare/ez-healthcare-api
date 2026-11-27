@@ -24,6 +24,9 @@ export class User extends BaseEntity {
   })
   role: Role;
 
+  @Column({ name: 'account_origin', type: 'varchar', length: 16, default: 'UNVERIFIED' })
+  accountOrigin: 'PATIENT' | 'STAFF' | 'UNVERIFIED';
+
   @Column({ type: 'varchar', length: 20, unique: true, nullable: true })
   @Index('idx_users_national_id')
   nationalId?: string;

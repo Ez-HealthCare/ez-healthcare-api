@@ -22,7 +22,7 @@ export class AdminUsersQueryDto {
   @Transform(({ value }) => {
     if (value === 'true' || value === true) return true;
     if (value === 'false' || value === false) return false;
-    return undefined;
+    return value;
   })
   @IsBoolean()
   isActive?: boolean;

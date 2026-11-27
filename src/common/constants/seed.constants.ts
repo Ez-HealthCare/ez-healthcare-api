@@ -257,7 +257,7 @@ export const SEED_DEPARTMENTS = [
   {
     code: DEPARTMENT_CODES.ULTRASOUND,
     name: 'Abdominal Ultrasound Imaging',
-    roomType: RoomType.IMAGING,
+    roomType: RoomType.LABORATORY,
     floor: 1,
     avgServiceTimeMin: 12,
     maxQuotaPerSlot: 30,
@@ -313,7 +313,7 @@ export const SEED_DEPARTMENTS = [
   {
     code: DEPARTMENT_CODES.CHEST_XRAY,
     name: 'Chest X-Ray Imaging Suite',
-    roomType: RoomType.IMAGING,
+    roomType: RoomType.LABORATORY,
     floor: 3,
     avgServiceTimeMin: 10,
     maxQuotaPerSlot: 40,
@@ -331,21 +331,21 @@ export const SEED_DEPARTMENTS = [
 export const SEED_RULES = [
   {
     symptomCode: 'SYM_FEVER_HIGH',
-    symptomName: 'High Fever > 38.5°C with Chills',
+    symptomName: 'Sốt cao trên 38,5°C kèm rét run',
     targetDeptCode: DEPARTMENT_CODES.BLOOD_LAB,
     isRedFlag: false,
     priorityWeight: 2,
   },
   {
     symptomCode: 'SYM_ABDOMINAL_PAIN',
-    symptomName: 'Persistent Epigastric Pain',
+    symptomName: 'Đau vùng thượng vị kéo dài',
     targetDeptCode: DEPARTMENT_CODES.ULTRASOUND,
     isRedFlag: false,
     priorityWeight: 2,
   },
   {
     symptomCode: 'SYM_COUGH_CHEST',
-    symptomName: 'Productive Cough with Chest Tightness',
+    symptomName: 'Ho có đờm kèm tức ngực',
     targetDeptCode: DEPARTMENT_CODES.CHEST_XRAY,
     isRedFlag: false,
     contraindicationTags: ['PREGNANCY'],
@@ -353,21 +353,21 @@ export const SEED_RULES = [
   },
   {
     symptomCode: 'SYM_DYSURIA',
-    symptomName: 'Painful Urination and Urinary Frequency',
+    symptomName: 'Tiểu buốt và tiểu nhiều lần',
     targetDeptCode: DEPARTMENT_CODES.URINALYSIS,
     isRedFlag: false,
     priorityWeight: 1,
   },
   {
     symptomCode: 'SYM_CHEST_PAIN_STAT',
-    symptomName: 'Acute Crushing Chest Pain, Suspected Myocardial Infarction',
+    symptomName: 'Đau ngực dữ dội cấp tính, nghi nhồi máu cơ tim',
     targetDeptCode: DEPARTMENT_CODES.EMERGENCY,
     isRedFlag: true,
     priorityWeight: 10,
   },
   {
     symptomCode: 'SYM_SEVERE_HYPOXIA',
-    symptomName: 'Acute Respiratory Failure with SpO2 < 90%',
+    symptomName: 'Suy hô hấp cấp với SpO₂ dưới 90%',
     targetDeptCode: DEPARTMENT_CODES.EMERGENCY,
     isRedFlag: true,
     priorityWeight: 10,

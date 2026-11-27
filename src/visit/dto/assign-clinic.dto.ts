@@ -10,6 +10,11 @@ export class AssignClinicDto {
   @IsString()
   departmentCode: string;
 
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  overrideReason?: string;
+
   @ApiPropertyOptional({
     description: 'Flag marking visit as high-priority (elderly > 80, pregnant, infant)',
     example: false,

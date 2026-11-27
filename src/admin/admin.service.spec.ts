@@ -1,4 +1,4 @@
-import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import { jest, describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { ConflictException, BadRequestException } from '@nestjs/common';
@@ -234,6 +234,13 @@ describe('AdminService', () => {
     }).compile();
 
     service = module.get<AdminService>(AdminService);
+    mockUserRepo.manager = {
+      transaction: async (run: (manager: unknown) => Promise<unknown>) =>
+        run({
+          query: jest.fn<any>().mockResolvedValue([{}]),
+          getRepository: (entity: unknown) => (entity === User ? mockUserRepo : mockSessionRepo),
+        }),
+    };
   });
 
   it('should be defined', () => {
@@ -247,6 +254,25 @@ describe('AdminService', () => {
       expect(res.total).toBe(1);
       expect(res.page).toBe(1);
       expect(res.limit).toBe(10);
+    });
+    it('combines keyword, role and inactive status before fetching the second page', async () => {
+      await service.listUsers({
+        search: '  Ví dụ  ',
+        role: Role.NURSE,
+        isActive: false,
+        page: 2,
+        limit: 10,
+      });
+      const builder = mockUserRepo.createQueryBuilder.mock.results[0].value;
+      expect(builder.andWhere).toHaveBeenCalledWith(expect.stringContaining('user.email ILIKE'), {
+        term: '%Ví dụ%',
+      });
+      expect(builder.andWhere).toHaveBeenCalledWith('user.role = :role', { role: Role.NURSE });
+      expect(builder.andWhere).toHaveBeenCalledWith('user.isActive = :isActive', {
+        isActive: false,
+      });
+      expect(builder.skip).toHaveBeenCalledWith(10);
+      expect(builder.take).toHaveBeenCalledWith(10);
     });
   });
 
@@ -287,14 +313,18 @@ describe('AdminService', () => {
 
   describe('toggleUserStatus', () => {
     it('prevents admin from deactivating their own account', async () => {
-      mockUserRepo.findOne.mockResolvedValueOnce({ id: adminActor.id });
+      mockUserRepo.findOne
+        .mockResolvedValueOnce({ ...adminActor, isActive: true })
+        .mockResolvedValueOnce({ ...adminActor, isActive: true });
       await expect(service.toggleUserStatus(adminActor.id, false, adminActor)).rejects.toThrow(
         BadRequestException,
       );
     });
 
     it('revokes active sessions on account deactivation', async () => {
-      mockUserRepo.findOne.mockResolvedValueOnce({ id: 'staff-2', isActive: true });
+      mockUserRepo.findOne
+        .mockResolvedValueOnce({ ...adminActor, isActive: true })
+        .mockResolvedValueOnce({ id: 'staff-2', role: Role.NURSE, isActive: true });
       const res = await service.toggleUserStatus('staff-2', false, adminActor);
       expect(res.isActive).toBe(false);
       expect(mockSessionRepo.update).toHaveBeenCalled();
@@ -379,6 +409,17 @@ describe('AdminService', () => {
       expect(summary.byStatus[VisitStatus.COMPLETED]).toBe(1);
     });
 
+    it('uses Vietnam business-day boundaries for inclusive report dates', async () => {
+      await service.getReportSummary({ startDate: '2026-11-23', endDate: '2026-11-23' });
+      const builder = mockVisitRepo.createQueryBuilder.mock.results[0].value;
+      expect(builder.andWhere).toHaveBeenCalledWith('visit.createdAt >= :startDate', {
+        startDate: new Date('2026-11-22T17:00:00.000Z'),
+      });
+      expect(builder.andWhere).toHaveBeenCalledWith('visit.createdAt < :endDate', {
+        endDate: new Date('2026-11-23T17:00:00.000Z'),
+      });
+    });
+
     it('evaluates ETA algorithm performance (MAE & accuracy within 3 min)', async () => {
       const eta = await service.getEtaPerformance({});
       expect(eta.evaluatedCount).toBe(1);
@@ -410,6 +451,20 @@ describe('AdminService', () => {
       expect(logs.items.length).toBe(1);
       expect(logs.total).toBe(1);
     });
+    it('includes target ID and metadata in audit keyword matching', async () => {
+      await service.listAuditLogs({ search: 'quay-01', page: 2, limit: 10 });
+      const builder = mockAuditRepo.createQueryBuilder.mock.results[0].value;
+      expect(builder.andWhere).toHaveBeenCalledWith(
+        expect.stringContaining('CAST(log.targetEntityId AS text)'),
+        { term: '%quay-01%' },
+      );
+      expect(builder.andWhere).toHaveBeenCalledWith(
+        expect.stringContaining('CAST(log.metadata AS text)'),
+        { term: '%quay-01%' },
+      );
+      expect(builder.skip).toHaveBeenCalledWith(10);
+      expect(builder.take).toHaveBeenCalledWith(10);
+    });
   });
 
   describe('reception desk shifts', () => {
@@ -436,5 +491,50 @@ describe('AdminService', () => {
         expect.objectContaining({ action: 'CREATE_RECEPTION_SHIFT' }),
       );
     });
+  });
+  describe('past assignment protection', () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date('2026-11-26T04:30:00Z'));
+    });
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+    it.each(['doctor', 'reception'])(
+      'rejects ended %s shift without deletion or audit success',
+      async (kind) => {
+        const repo = kind === 'doctor' ? mockScheduleRepo : mockReceptionShiftRepo;
+        repo.findOne.mockResolvedValue({
+          id: 'shift-1',
+          shiftDate: '2026-11-26',
+          businessDate: '2026-11-26',
+          shiftType: ShiftType.MORNING,
+        });
+        const result =
+          kind === 'doctor'
+            ? service.deleteSchedule('shift-1', adminActor)
+            : service.deleteReceptionShift('shift-1', adminActor);
+        await expect(result).rejects.toThrow('Không thể hủy phân công ca đã kết thúc.');
+        expect(repo.delete).not.toHaveBeenCalled();
+        expect(mockAuditService.log).not.toHaveBeenCalled();
+      },
+    );
+    it.each(['doctor', 'reception'])(
+      'allows ongoing/future %s shift and keeps audit',
+      async (kind) => {
+        const repo = kind === 'doctor' ? mockScheduleRepo : mockReceptionShiftRepo;
+        repo.findOne.mockResolvedValue({
+          id: 'shift-1',
+          shiftDate: '2026-11-26',
+          businessDate: '2026-11-26',
+          shiftType: ShiftType.AFTERNOON,
+        });
+        await (kind === 'doctor'
+          ? service.deleteSchedule('shift-1', adminActor)
+          : service.deleteReceptionShift('shift-1', adminActor));
+        expect(repo.delete).toHaveBeenCalledWith('shift-1');
+        expect(mockAuditService.log).toHaveBeenCalled();
+      },
+    );
   });
 });

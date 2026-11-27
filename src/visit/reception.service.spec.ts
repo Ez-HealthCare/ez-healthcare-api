@@ -1,6 +1,7 @@
 import { QueueTicketStatus } from './enums/queue-ticket.enum';
 import 'reflect-metadata';
 import { jest } from '@jest/globals';
+import { DoctorSchedule } from '../department/entities/doctor-schedule.entity';
 import { User } from '../database/entities/user.entity';
 import { Department } from '../department/entities/department.entity';
 import { RoomType } from '../department/enums/room-type.enum';
@@ -18,6 +19,7 @@ import { VisitController } from './visit.controller';
 
 const normal = {
   chiefComplaint: 'Headache',
+  noCurrentSymptoms: true,
   bloodPressureSystolic: 120,
   bloodPressureDiastolic: 80,
   heartRate: 75,
@@ -34,6 +36,8 @@ function setup(departmentCode = 'NO') {
     patientId: patient.id,
     patient,
     status: VisitStatus.TRIAGE_PENDING,
+    triageStartedAt: new Date(),
+    receptionistId: 'receptionist',
     hallTicketNumber: 'A-001',
     isPriority: true,
     createdAt: new Date(),
@@ -48,7 +52,11 @@ function setup(departmentCode = 'NO') {
   };
   const save = jest.fn(async (value: any) => value);
   const visitRepo = { save, find: jest.fn(async () => [visit]) };
-  const vitalRepo = { save, findOne: async () => null, create: (value: any) => value };
+  const vitalRepo = {
+    save,
+    findOne: async () => visit.vital ?? null,
+    create: (value: any) => value,
+  };
   const ticketRepo = { save, create: (value: any) => value, update: jest.fn(async () => ({})) };
   const manager = {
     getRepository: (entity: unknown) => {
@@ -56,6 +64,8 @@ function setup(departmentCode = 'NO') {
       if (entity === VisitVital) return vitalRepo;
       if (entity === QueueTicket) return ticketRepo;
       if (entity === User) return { save, findOne: async () => patient };
+      if (entity === DoctorSchedule)
+        return { findOne: async () => ({ doctorId: 'doctor' }), find: async () => [] };
       if (entity === Department)
         return {
           findOne: async ({ where }: any) =>
@@ -126,7 +136,7 @@ it('N01: loads triage visits independently of completed hall tickets, with prior
     }),
   ]);
   expect(visitRepo.find).toHaveBeenCalledWith({
-    where: { status: VisitStatus.TRIAGE_PENDING },
+    where: { status: VisitStatus.TRIAGE_PENDING, createdAt: expect.anything() },
     relations: { patient: true, vital: true, currentDepartment: true },
     order: { isPriority: 'DESC', createdAt: 'ASC' },
   });
@@ -139,15 +149,27 @@ it('N01: loads triage visits independently of completed hall tickets, with prior
 it('N02, N03, N05: blocks assignment until intake, then issues a clinic ticket', async () => {
   const { service, visit } = setup();
   await expect(
-    service.assignClinic(visit.id, { departmentCode: 'NO' }, actor, 'key'),
+    service.assignClinic(
+      visit.id,
+      { departmentCode: 'NO', overrideReason: 'Điều dưỡng đánh giá trực tiếp' },
+      actor,
+      'key',
+    ),
   ).rejects.toMatchObject({ response: { code: 'VISIT_STATE_CONFLICT' }, status: 409 });
   await service.recordIntake(visit.id, normal, actor);
   expect(visit.intakeCompletedAt).toBeInstanceOf(Date);
   expect((await service.getTriageQueue())[0].intakeCompleted).toBe(true);
-  await service.assignClinic(visit.id, { departmentCode: 'NO' }, actor, 'key');
+  await service.assignClinic(
+    visit.id,
+    { departmentCode: 'NO', overrideReason: 'Điều dưỡng đánh giá trực tiếp' },
+    actor,
+    'key',
+  );
   expect(visit.status).toBe(VisitStatus.CLINIC_WAITING);
   expect(visit.clinicTicketNumber).toBe('NO-01');
   expect(visit.currentDepartmentId).toBe('clinic');
+  expect(visit.receptionistId).toBe('receptionist');
+  expect(visit.triageNurseId).toBe(actor.id);
 });
 
 it.each([
@@ -163,7 +185,12 @@ it.each([
     expect(visit.status).toBe(VisitStatus.EMERGENCY_DISPATCHED);
     expect(visit.currentDepartmentId).toBe('emergency');
     await expect(
-      service.assignClinic(visit.id, { departmentCode: 'NO' }, actor, 'key'),
+      service.assignClinic(
+        visit.id,
+        { departmentCode: 'NO', overrideReason: 'Điều dưỡng đánh giá trực tiếp' },
+        actor,
+        'key',
+      ),
     ).rejects.toMatchObject({ status: 409 });
   },
 );
@@ -181,7 +208,12 @@ it.each([
   });
   const { service, visit } = setup(code);
   await service.recordIntake(visit.id, normal, actor);
-  const result = await service.assignClinic(visit.id, { departmentCode: code }, actor, 'key');
+  const result = await service.assignClinic(
+    visit.id,
+    { departmentCode: code, overrideReason: 'Đối chiếu trực tiếp' },
+    actor,
+    'key',
+  );
   expect(result).toMatchObject({ departmentCode: code });
   expect(visit.status).toBe(VisitStatus.CLINIC_WAITING);
   expect(visit.clinicTicketNumber).toBe(`CL-${code.slice(2)}-01`);
@@ -217,4 +249,138 @@ it.each([
   await expect(
     service.assignClinic(visit.id, { departmentCode: DEPARTMENT_CODES.GERIATRICS }, actor, 'key'),
   ).rejects.toMatchObject({ response: { code: 'VISIT_STATE_CONFLICT' }, status: 409 });
+});
+
+it('rejects verify(false) before mutating the visit without a rejection reason', async () => {
+  const { service, visit } = setup();
+  visit.status = VisitStatus.HALL_WAITING;
+  await expect(
+    service.verifyVisit(
+      visit.id,
+      { nationalIdVerified: false },
+      { id: 'desk', role: Role.RECEPTIONIST },
+    ),
+  ).rejects.toThrow('Từ chối');
+  expect(visit.status).toBe(VisitStatus.HALL_WAITING);
+});
+it('requires start triage before completing intake', async () => {
+  const { service, visit } = setup();
+  visit.triageStartedAt = undefined;
+  await expect(service.recordIntake(visit.id, normal, actor)).rejects.toThrow('Bắt đầu sàng lọc');
+  expect(visit.intakeCompletedAt).toBeUndefined();
+});
+it('requires manual assignment reason without a rule match', async () => {
+  const { service, visit } = setup();
+  await service.recordIntake(visit.id, normal, actor);
+  await expect(
+    service.assignClinic(visit.id, { departmentCode: 'NO' }, actor, 'key'),
+  ).rejects.toThrow('lý do');
+  expect(visit.status).toBe(VisitStatus.TRIAGE_PENDING);
+});
+
+it('rejects emergency room selection with a business conflict instead of a misleading 404', async () => {
+  const { service, visit } = setup();
+  await service.recordIntake(visit.id, normal, actor);
+  await expect(
+    service.assignClinic(
+      visit.id,
+      { departmentCode: 'P.001', overrideReason: 'Demo' },
+      actor,
+      'key',
+    ),
+  ).rejects.toMatchObject({ response: { code: 'ROOM_NOT_ASSIGNABLE' }, status: 409 });
+  expect(visit.status).toBe(VisitStatus.TRIAGE_PENDING);
+});
+
+it('does not treat a legacy completion timestamp as a complete triage', async () => {
+  const { service, visit } = setup();
+  visit.intakeCompletedAt = new Date();
+  const row = (await service.getTriageQueue())[0];
+  expect(row.intakeCompleted).toBe(false);
+  expect(row.intakeNeedsCompletion).toBe(true);
+  await expect(
+    service.assignClinic(
+      visit.id,
+      { departmentCode: 'NO', overrideReason: 'Demo' },
+      actor,
+      'legacy',
+    ),
+  ).rejects.toMatchObject({ response: { code: 'INTAKE_INCOMPLETE' }, status: 409 });
+  await service.startTriage(visit.id);
+  expect(visit.intakeCompletedAt).toBeNull();
+});
+
+it.each([
+  'bloodPressureSystolic',
+  'bloodPressureDiastolic',
+  'heartRate',
+  'temperature',
+  'spo2',
+  'respiratoryRate',
+])('blocks assignment when persisted %s is missing', async (field) => {
+  const { service, visit } = setup();
+  await service.recordIntake(visit.id, normal, actor);
+  delete (visit.vital as unknown as Record<string, unknown>)[field];
+  expect((await service.getTriageQueue())[0].intakeCompleted).toBe(false);
+  await expect(
+    service.assignClinic(
+      visit.id,
+      { departmentCode: 'NO', overrideReason: 'Demo' },
+      actor,
+      'missing-' + field,
+    ),
+  ).rejects.toMatchObject({ response: { code: 'INTAKE_INCOMPLETE' }, status: 409 });
+  expect(visit.clinicTicketNumber).toBeUndefined();
+});
+
+it('blocks assignment when no confirmed symptom declaration was persisted', async () => {
+  const { service, visit } = setup();
+  await service.recordIntake(visit.id, normal, actor);
+  visit.nurseDeclaration = null;
+  await expect(
+    service.assignClinic(
+      visit.id,
+      { departmentCode: 'NO', overrideReason: 'Demo' },
+      actor,
+      'symptoms',
+    ),
+  ).rejects.toMatchObject({ response: { code: 'INTAKE_INCOMPLETE' } });
+});
+
+it('requires a fresh arrival for an old triage visit, then allows the next patient to start', async () => {
+  const { service, visit } = setup();
+  (service as any).config.downstreamEta = { triageCounters: 1 };
+  visit.triageStartedAt = undefined;
+  visit.triageArrivedAt = new Date(Date.now() - 7 * 86400000);
+  expect((await service.getTriageQueue())[0]).toMatchObject({
+    canStartTriage: false,
+    triageNeedsArrivalConfirmation: true,
+  });
+  await service.confirmStageArrival(visit.id, actor, 'triage');
+  const refreshed = visit.triageArrivedAt!.getTime();
+  expect(refreshed).toBeGreaterThan(Date.now() - 60000);
+  await service.confirmStageArrival(visit.id, actor, 'triage');
+  expect(visit.triageArrivedAt!.getTime()).toBe(refreshed);
+  expect((await service.getTriageQueue())[0]).toMatchObject({
+    canStartTriage: true,
+    triageNeedsArrivalConfirmation: false,
+  });
+  await service.startTriage(visit.id);
+  expect(visit.triageStartedAt).toBeInstanceOf(Date);
+});
+
+it('excludes yesterday even if its arrival was refreshed today and blocks reopening it', async () => {
+  const { service, visit } = setup();
+  visit.createdAt = new Date(Date.now() - 7 * 86400000);
+  visit.triageArrivedAt = new Date();
+  expect(await service.getTriageQueue()).toEqual([]);
+  await expect(service.startTriage(visit.id)).rejects.toMatchObject({
+    response: { code: 'VISIT_DAY_CLOSED' },
+  });
+  await expect(service.recordIntake(visit.id, normal, actor)).rejects.toMatchObject({
+    response: { code: 'VISIT_DAY_CLOSED' },
+  });
+  await expect(
+    service.assignClinic(visit.id, { departmentCode: 'NO', overrideReason: 'Demo' }, actor, 'old'),
+  ).rejects.toMatchObject({ response: { code: 'VISIT_DAY_CLOSED' } });
 });

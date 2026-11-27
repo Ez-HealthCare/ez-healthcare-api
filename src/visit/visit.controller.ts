@@ -1,3 +1,5 @@
+import { VisitSymptomsService } from './visit-symptoms.service';
+import { SymptomDeclarationDto } from './dto/symptom-declaration.dto';
 import {
   Body,
   Controller,
@@ -41,12 +43,45 @@ import { ClinicQueueService } from './clinic-queue.service';
 export class VisitController {
   constructor(
     private readonly visitService: VisitService,
+    private readonly symptoms: VisitSymptomsService,
     private readonly queueTicketService: QueueTicketService,
     private readonly receptionService: ReceptionService,
     private readonly clinicQueueService: ClinicQueueService,
     private readonly triageDagService: TriageDagService,
     private readonly receptionRealtime: ReceptionRealtimeService,
   ) {}
+
+  @Get('symptom-options')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.PATIENT, Role.NURSE)
+  symptomOptions() {
+    return this.symptoms.options();
+  }
+
+  @Get(':id/symptoms')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.PATIENT, Role.NURSE)
+  visitSymptoms(@Param('id', new ParseUUIDPipe()) id: string, @Request() req: any) {
+    return this.symptoms.get(id, req.user);
+  }
+
+  @Put(':id/symptoms')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.PATIENT, Role.NURSE)
+  saveVisitSymptoms(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: SymptomDeclarationDto,
+    @Request() req: any,
+  ) {
+    return this.symptoms.save(id, dto, req.user);
+  }
+
+  @Get(':id/recommendation')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.NURSE)
+  visitRecommendation(@Param('id', new ParseUUIDPipe()) id: string, @Request() req: any) {
+    return this.symptoms.recommendation(id, req.user);
+  }
 
   @Post('hall-ticket')
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -150,6 +185,14 @@ export class VisitController {
   })
   getReceptionRecords(@Query() query: ReceptionRecordsQueryDto) {
     return this.receptionService.getReceptionRecords(query);
+  }
+
+  @Get('triage/history')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.NURSE, Role.ADMIN)
+  @ApiBearerAuth()
+  getNurseHistory(@Query() query: ReceptionRecordsQueryDto) {
+    return this.receptionService.getNurseHistory(query);
   }
 
   @Get('triage/queue')

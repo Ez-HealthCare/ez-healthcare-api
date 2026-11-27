@@ -1,4 +1,5 @@
-import { Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
+import { vietnameseSymptomName } from '../symptom-labels';
+import { AfterLoad, Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
 import { BaseEntity } from '../../database/entities/base.entity';
 import { Department } from '../../department/entities/department.entity';
 
@@ -10,6 +11,11 @@ export class TriageRule extends BaseEntity {
 
   @Column({ type: 'varchar', length: 255 })
   symptomName: string;
+
+  @AfterLoad()
+  localizeLegacyName() {
+    this.symptomName = vietnameseSymptomName(this.symptomName);
+  }
 
   @Column({ name: 'target_department_id', type: 'uuid' })
   targetDepartmentId: string;

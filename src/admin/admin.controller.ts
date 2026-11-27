@@ -1,5 +1,7 @@
 import {
   Body,
+  DefaultValuePipe,
+  ParseBoolPipe,
   Controller,
   Delete,
   Get,
@@ -117,8 +119,10 @@ export class AdminController {
   @Get('departments')
   @ApiOperation({ summary: 'Admin: retrieve all clinic and lab departments' })
   @ApiResponse({ status: 200, description: 'List of all departments' })
-  async listDepartments() {
-    return this.adminService.listDepartments();
+  async listDepartments(
+    @Query('archived', new DefaultValuePipe(false), ParseBoolPipe) archived: boolean,
+  ) {
+    return this.adminService.listDepartments(archived);
   }
 
   @Post('departments')
@@ -127,6 +131,24 @@ export class AdminController {
   @ApiResponse({ status: 409, description: 'Department code already exists' })
   async createDepartment(@Body() dto: CreateDepartmentDto) {
     return this.adminService.createDepartment(dto);
+  }
+
+  @Post('departments/:id/restore')
+  @ApiOperation({ summary: 'Restore an archived room into paused state, retaining history' })
+  async restoreDepartment(@Param('id') id: string, @Request() req: any) {
+    return this.adminService.restoreDepartment(id, req.user);
+  }
+
+  @Get('departments/:id/closure-check')
+  async checkDepartmentClosure(@Param('id') id: string) {
+    return this.adminService.checkDepartmentClosure(id);
+  }
+
+  @Delete('departments/:id')
+  @ApiOperation({ summary: 'Admin: archive a paused department and retain all history' })
+  @ApiResponse({ status: 409, description: 'Department is referenced or reserved' })
+  async deleteDepartment(@Param('id') id: string, @Request() req: any) {
+    return this.adminService.deleteDepartment(id, req.user);
   }
 
   @Put('departments/:id')

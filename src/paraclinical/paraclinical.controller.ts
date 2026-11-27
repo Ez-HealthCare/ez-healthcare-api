@@ -1,4 +1,15 @@
-import { Body, Controller, Get, Param, Post, Query, Request, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  Query,
+  Request,
+  UseGuards,
+  DefaultValuePipe,
+  ParseBoolPipe,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { ParaclinicalService } from './paraclinical.service';
 import { SubmitResultDto } from './dto/submit-result.dto';
@@ -23,8 +34,11 @@ export class ParaclinicalController {
     description: 'Filter by department code (e.g. P.201, P.104)',
   })
   @ApiResponse({ status: 200, description: 'Worklist items retrieved' })
-  async getWorklist(@Query('departmentCode') departmentCode?: string) {
-    return this.paraclinicalService.getWorklist(departmentCode);
+  async getWorklist(
+    @Query('departmentCode') departmentCode?: string,
+    @Query('completed', new DefaultValuePipe(false), ParseBoolPipe) completed?: boolean,
+  ) {
+    return this.paraclinicalService.getWorklist(departmentCode, completed);
   }
 
   @Post(':stepId/result')

@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   BadRequestException,
   ForbiddenException,
   Injectable,
@@ -104,175 +105,191 @@ export class TriageDagService {
       doctorNotes?: string;
     },
   ) {
-    const visit = await this.visitRepository.findOne({
-      where: { id: visitId },
-      relations: { initialDepartment: true, currentDepartment: true, vital: true },
-    });
-
-    if (!visit) {
-      throw new NotFoundException(`Visit with ID ${visitId} not found`);
-    }
-    if (visit.currentDoctorId !== doctorId || visit.status !== VisitStatus.IN_EXAMINATION) {
-      throw new ForbiddenException('Only the doctor examining this visit may create orders.');
-    }
-
-    if (!visit.vital) {
-      throw new BadRequestException(
-        'Mandatory vital signs must be recorded before clinical orders can be submitted.',
-      );
-    }
-
-    // 1. STAT Emergency Protocol Intercept
-    const redFlagRules = await this.ruleRepository.find({ where: { isRedFlag: true } });
-    const redFlagCodes = new Set(redFlagRules.map((r) => r.symptomCode));
-    const isStat = (dto.symptoms || []).some((s) => redFlagCodes.has(s));
-
-    const targetStatus = isStat
-      ? VisitStatus.EMERGENCY_DISPATCHED
-      : VisitStatus.PARACLINICAL_PENDING;
-    assertTransition(visit.status, targetStatus);
-
-    if (isStat) {
-      const emergencyDept = await this.departmentRepository.findOne({
-        where: { code: DEPARTMENT_CODES.EMERGENCY },
+    return this.visitRepository.manager.transaction(async (manager) => {
+      const visitRepository = manager.getRepository(Visit);
+      const orderRepository = manager.getRepository(VisitOrder);
+      const stepRepository = manager.getRepository(VisitStep);
+      const departmentRepository = manager.getRepository(Department);
+      const ruleRepository = manager.getRepository(TriageRule);
+      const visit = await visitRepository.findOne({
+        where: { id: visitId },
+        relations: { initialDepartment: true, currentDepartment: true, vital: true },
       });
-      visit.status = VisitStatus.EMERGENCY_DISPATCHED;
-      visit.currentDepartmentId = emergencyDept ? emergencyDept.id : visit.initialDepartmentId;
-      await this.visitRepository.save(visit);
 
-      let order = await this.orderRepository.findOne({ where: { visitId } });
+      if (!visit) {
+        throw new NotFoundException(`Visit with ID ${visitId} not found`);
+      }
+      if (visit.currentDoctorId !== doctorId || visit.status !== VisitStatus.IN_EXAMINATION) {
+        throw new ForbiddenException('Only the doctor examining this visit may create orders.');
+      }
+
+      if (!visit.vital) {
+        throw new BadRequestException(
+          'Mandatory vital signs must be recorded before clinical orders can be submitted.',
+        );
+      }
+
+      // 1. STAT Emergency Protocol Intercept
+      const redFlagRules = await ruleRepository.find({ where: { isRedFlag: true } });
+      const redFlagCodes = new Set(redFlagRules.map((r) => r.symptomCode));
+      const isStat = (dto.symptoms || []).some((s) => redFlagCodes.has(s));
+
+      const targetStatus = isStat
+        ? VisitStatus.EMERGENCY_DISPATCHED
+        : VisitStatus.PARACLINICAL_PENDING;
+      assertTransition(visit.status, targetStatus);
+
+      if (isStat) {
+        const emergencyDept = await departmentRepository.findOne({
+          where: { code: DEPARTMENT_CODES.EMERGENCY },
+        });
+        visit.status = VisitStatus.EMERGENCY_DISPATCHED;
+        visit.currentDepartmentId = emergencyDept ? emergencyDept.id : visit.initialDepartmentId;
+        await visitRepository.save(visit);
+
+        let order = await orderRepository.findOne({ where: { visitId } });
+        if (!order) {
+          order = orderRepository.create({
+            visitId,
+            doctorId,
+            workingDiagnosis: dto.workingDiagnosis,
+            isStat: true,
+            pregnancySuspected: !!dto.pregnancySuspected,
+            doctorNotes: dto.doctorNotes,
+          });
+        } else {
+          order.isStat = true;
+        }
+        await orderRepository.save(order);
+
+        return {
+          isStatEmergency: true,
+          destinationRoom: DEPARTMENT_CODES.EMERGENCY,
+          alert:
+            '🚨 STAT EMERGENCY PROTOCOL ACTIVATED: Immediate transfer to P.001 Emergency Unit!',
+        };
+      }
+
+      // 2. Radiation Hazard Intercept
+      if (dto.pregnancySuspected && dto.orders.includes(DEPARTMENT_CODES.CHEST_XRAY)) {
+        throw new UnprocessableEntityException(
+          'RADIATION HAZARD: Chest X-Ray P.302 is contraindicated for pregnant patients. Please substitute with Ultrasound or MRI.',
+        );
+      }
+
+      // 3. Graph Vertices & Directed Edges
+      const clinicCode = visit.currentDepartment
+        ? visit.currentDepartment.code
+        : visit.initialDepartment
+          ? visit.initialDepartment.code
+          : DEPARTMENT_CODES.GENERAL_MEDICINE;
+      const cleanOrders = Array.from(new Set(dto.orders.filter((c) => c !== clinicCode)));
+      const vertices = [...cleanOrders, clinicCode];
+      const edges: DagEdge[] = [];
+
+      // All orders must conclude back at primary clinic
+      for (const o of cleanOrders) {
+        edges.push({
+          from: o,
+          to: clinicCode,
+          type: 'CONCLUSION_DEPENDENCY',
+          reason: 'Diagnostic test must conclude at primary consultation clinic',
+        });
+      }
+
+      // Physiological prerequisite: Abdominal Ultrasound P.104 before Urinalysis P.203
+      if (
+        cleanOrders.includes(DEPARTMENT_CODES.ULTRASOUND) &&
+        cleanOrders.includes(DEPARTMENT_CODES.URINALYSIS)
+      ) {
+        edges.push({
+          from: DEPARTMENT_CODES.ULTRASOUND,
+          to: DEPARTMENT_CODES.URINALYSIS,
+          type: 'PHYSIOLOGICAL_PREREQUISITE',
+          reason: 'Abdominal ultrasound requires full bladder prior to urinalysis voiding',
+        });
+      }
+
+      // 4. Cycle Validation
+      const validation = runKahnAlgorithm(vertices, edges);
+      if (!validation.isAcyclic) {
+        throw new BadRequestException(validation.error);
+      }
+
+      // Fetch all departments in vertices
+      const depts = await departmentRepository.find();
+      const deptMap = new Map(depts.map((d) => [d.code, d]));
+
+      for (const code of vertices) {
+        const room = deptMap.get(code);
+        if (!room?.isActive || room.archivedAt)
+          throw new ConflictException(
+            'Phòng ' + code + ' đang tạm dừng hoặc đã lưu trữ; không thể tạo chỉ định mới.',
+          );
+      }
+
+      // 5. Persist Order & Steps
+      let order = await orderRepository.findOne({ where: { visitId } });
       if (!order) {
-        order = this.orderRepository.create({
+        order = orderRepository.create({
           visitId,
           doctorId,
           workingDiagnosis: dto.workingDiagnosis,
-          isStat: true,
+          isStat: false,
           pregnancySuspected: !!dto.pregnancySuspected,
           doctorNotes: dto.doctorNotes,
         });
       } else {
-        order.isStat = true;
+        order.workingDiagnosis = dto.workingDiagnosis;
+        order.isStat = false;
+        order.doctorNotes = dto.doctorNotes;
       }
-      await this.orderRepository.save(order);
+      const savedOrder = await orderRepository.save(order);
+
+      // Remove old steps for idempotency
+      await stepRepository.delete({ visitId });
+
+      const sortedOrder = validation.sortedOrder || vertices;
+      const savedStepsMap = new Map<string, VisitStep>();
+
+      for (let i = 0; i < sortedOrder.length; i++) {
+        const code = sortedOrder[i];
+        const dept = deptMap.get(code);
+        if (!dept) continue;
+
+        const step = stepRepository.create({
+          visitId,
+          orderId: savedOrder.id,
+          departmentId: dept.id,
+          sequenceOrder: i + 1,
+          status: i === 0 ? StepStatus.WAITING : StepStatus.PENDING,
+          isReExam: code === clinicCode,
+        });
+        const savedStep = await stepRepository.save(step);
+        savedStepsMap.set(code, savedStep);
+      }
+
+      // Link prerequisites
+      for (const edge of edges) {
+        const targetStep = savedStepsMap.get(edge.to);
+        const sourceStep = savedStepsMap.get(edge.from);
+        if (targetStep && sourceStep && !targetStep.prerequisiteStepId) {
+          targetStep.prerequisiteStepId = sourceStep.id;
+          await stepRepository.save(targetStep);
+        }
+      }
+
+      visit.status = VisitStatus.PARACLINICAL_PENDING;
+      visit.currentDoctorId = doctorId;
+      await visitRepository.save(visit);
 
       return {
-        isStatEmergency: true,
-        destinationRoom: DEPARTMENT_CODES.EMERGENCY,
-        alert: '🚨 STAT EMERGENCY PROTOCOL ACTIVATED: Immediate transfer to P.001 Emergency Unit!',
+        isStatEmergency: false,
+        isAcyclic: true,
+        sortedOrder,
+        edges,
+        stepsCount: sortedOrder.length,
       };
-    }
-
-    // 2. Radiation Hazard Intercept
-    if (dto.pregnancySuspected && dto.orders.includes(DEPARTMENT_CODES.CHEST_XRAY)) {
-      throw new UnprocessableEntityException(
-        'RADIATION HAZARD: Chest X-Ray P.302 is contraindicated for pregnant patients. Please substitute with Ultrasound or MRI.',
-      );
-    }
-
-    // 3. Graph Vertices & Directed Edges
-    const clinicCode = visit.currentDepartment
-      ? visit.currentDepartment.code
-      : visit.initialDepartment
-        ? visit.initialDepartment.code
-        : DEPARTMENT_CODES.GENERAL_MEDICINE;
-    const cleanOrders = Array.from(new Set(dto.orders.filter((c) => c !== clinicCode)));
-    const vertices = [...cleanOrders, clinicCode];
-    const edges: DagEdge[] = [];
-
-    // All orders must conclude back at primary clinic
-    for (const o of cleanOrders) {
-      edges.push({
-        from: o,
-        to: clinicCode,
-        type: 'CONCLUSION_DEPENDENCY',
-        reason: 'Diagnostic test must conclude at primary consultation clinic',
-      });
-    }
-
-    // Physiological prerequisite: Abdominal Ultrasound P.104 before Urinalysis P.203
-    if (
-      cleanOrders.includes(DEPARTMENT_CODES.ULTRASOUND) &&
-      cleanOrders.includes(DEPARTMENT_CODES.URINALYSIS)
-    ) {
-      edges.push({
-        from: DEPARTMENT_CODES.ULTRASOUND,
-        to: DEPARTMENT_CODES.URINALYSIS,
-        type: 'PHYSIOLOGICAL_PREREQUISITE',
-        reason: 'Abdominal ultrasound requires full bladder prior to urinalysis voiding',
-      });
-    }
-
-    // 4. Cycle Validation
-    const validation = runKahnAlgorithm(vertices, edges);
-    if (!validation.isAcyclic) {
-      throw new BadRequestException(validation.error);
-    }
-
-    // 5. Persist Order & Steps
-    let order = await this.orderRepository.findOne({ where: { visitId } });
-    if (!order) {
-      order = this.orderRepository.create({
-        visitId,
-        doctorId,
-        workingDiagnosis: dto.workingDiagnosis,
-        isStat: false,
-        pregnancySuspected: !!dto.pregnancySuspected,
-        doctorNotes: dto.doctorNotes,
-      });
-    } else {
-      order.workingDiagnosis = dto.workingDiagnosis;
-      order.isStat = false;
-      order.doctorNotes = dto.doctorNotes;
-    }
-    const savedOrder = await this.orderRepository.save(order);
-
-    // Fetch all departments in vertices
-    const depts = await this.departmentRepository.find();
-    const deptMap = new Map(depts.map((d) => [d.code, d]));
-
-    // Remove old steps for idempotency
-    await this.stepRepository.delete({ visitId });
-
-    const sortedOrder = validation.sortedOrder || vertices;
-    const savedStepsMap = new Map<string, VisitStep>();
-
-    for (let i = 0; i < sortedOrder.length; i++) {
-      const code = sortedOrder[i];
-      const dept = deptMap.get(code);
-      if (!dept) continue;
-
-      const step = this.stepRepository.create({
-        visitId,
-        orderId: savedOrder.id,
-        departmentId: dept.id,
-        sequenceOrder: i + 1,
-        status: i === 0 ? StepStatus.WAITING : StepStatus.PENDING,
-        isReExam: code === clinicCode,
-      });
-      const savedStep = await this.stepRepository.save(step);
-      savedStepsMap.set(code, savedStep);
-    }
-
-    // Link prerequisites
-    for (const edge of edges) {
-      const targetStep = savedStepsMap.get(edge.to);
-      const sourceStep = savedStepsMap.get(edge.from);
-      if (targetStep && sourceStep && !targetStep.prerequisiteStepId) {
-        targetStep.prerequisiteStepId = sourceStep.id;
-        await this.stepRepository.save(targetStep);
-      }
-    }
-
-    visit.status = VisitStatus.PARACLINICAL_PENDING;
-    visit.currentDoctorId = doctorId;
-    await this.visitRepository.save(visit);
-
-    return {
-      isStatEmergency: false,
-      isAcyclic: true,
-      sortedOrder,
-      edges,
-      stepsCount: sortedOrder.length,
-    };
+    });
   }
 }

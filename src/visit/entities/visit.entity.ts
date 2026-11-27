@@ -1,3 +1,4 @@
+import type { SymptomDeclaration } from '../symptom-workflow';
 import { Column, Entity, Index, JoinColumn, ManyToOne, OneToMany, OneToOne } from 'typeorm';
 import { BaseEntity } from '../../database/entities/base.entity';
 import { User } from '../../database/entities/user.entity';
@@ -24,6 +25,15 @@ export class Visit extends BaseEntity {
   @Column({ type: 'varchar', length: 30, nullable: true })
   @Index('idx_visits_clinic_ticket')
   clinicTicketNumber?: string;
+
+  @Column({ name: 'patient_declaration', type: 'jsonb', nullable: true })
+  patientDeclaration?: SymptomDeclaration | null;
+
+  @Column({ name: 'nurse_declaration', type: 'jsonb', nullable: true })
+  nurseDeclaration?: SymptomDeclaration | null;
+
+  @Column({ name: 'triage_nurse_id', type: 'uuid', nullable: true })
+  triageNurseId?: string;
 
   @Column({ name: 'receptionist_id', type: 'uuid', nullable: true })
   receptionistId?: string;
