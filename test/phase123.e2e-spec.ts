@@ -445,43 +445,35 @@ isolatedDescribe('Phase 1–3 isolated PostgreSQL workflow', () => {
     const labCookie = await asUser(lab),
       ownerCookie = await asUser(owner),
       otherCookie = await asUser(other);
-    const station = await db
-      .getRepository(Department)
-      .save({
-        code: 'P.701',
-        name: 'Lab kiểm thử',
-        roomType: RoomType.LABORATORY,
-        isActive: true,
-        maxQuotaPerSlot: 30,
-        avgServiceTimeMin: 10,
-        floor: 1,
-      });
-    const v = await db
-      .getRepository(Visit)
-      .save({
-        patientId: owner.id,
-        hallTicketNumber: 'LAB-001',
-        status: VisitStatus.PARACLINICAL_PENDING,
-      });
-    const first = await db
-      .getRepository(VisitStep)
-      .save({
-        visitId: v.id,
-        departmentId: station.id,
-        sequenceOrder: 1,
-        status: StepStatus.WAITING,
-        isReExam: false,
-      });
-    const second = await db
-      .getRepository(VisitStep)
-      .save({
-        visitId: v.id,
-        departmentId: station.id,
-        sequenceOrder: 2,
-        status: StepStatus.PENDING,
-        isReExam: false,
-        prerequisiteStepId: first.id,
-      });
+    const station = await db.getRepository(Department).save({
+      code: 'P.701',
+      name: 'Lab kiểm thử',
+      roomType: RoomType.LABORATORY,
+      isActive: true,
+      maxQuotaPerSlot: 30,
+      avgServiceTimeMin: 10,
+      floor: 1,
+    });
+    const v = await db.getRepository(Visit).save({
+      patientId: owner.id,
+      hallTicketNumber: 'LAB-001',
+      status: VisitStatus.PARACLINICAL_PENDING,
+    });
+    const first = await db.getRepository(VisitStep).save({
+      visitId: v.id,
+      departmentId: station.id,
+      sequenceOrder: 1,
+      status: StepStatus.WAITING,
+      isReExam: false,
+    });
+    const second = await db.getRepository(VisitStep).save({
+      visitId: v.id,
+      departmentId: station.id,
+      sequenceOrder: 2,
+      status: StepStatus.PENDING,
+      isReExam: false,
+      prerequisiteStepId: first.id,
+    });
     const list = await request(app.getHttpServer())
       .get('/api/paraclinical/worklist')
       .set('Cookie', labCookie)
