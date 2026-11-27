@@ -1,3 +1,4 @@
+import { ReceptionDeskShift } from '../src/visit/entities/reception-desk-shift.entity';
 import { VisitStep } from '../src/visit/entities/visit-step.entity';
 import { StepStatus } from '../src/visit/enums/step-status.enum';
 import { VisitVital } from '../src/visit/entities/visit-vital.entity';
@@ -290,6 +291,73 @@ isolatedDescribe('Phase 1–3 isolated PostgreSQL workflow', () => {
     expect(visit.receptionistId).toBe(receptionist.id);
     expect(visit.triageNurseId).toBe(nurse.id);
   });
+  it('R1 hands the assigned patient to Doctor, concludes once and exposes only the owner record', async () => {
+    const doctorCookie = await asUser(doctor);
+    const outsider = await user(Role.PATIENT, 'r1-outsider');
+    const outsiderCookie = await asUser(outsider);
+    await request(app.getHttpServer())
+      .post(`/api/visits/${visitId}/station-arrival/clinic`)
+      .query({
+        ticketNumber: (await db.getRepository(Visit).findOneByOrFail({ id: visitId }))
+          .clinicTicketNumber,
+      })
+      .set('Cookie', patientCookie)
+      .expect(201);
+    const called = await request(app.getHttpServer())
+      .put(`/api/visits/${visitId}/call`)
+      .set('Cookie', doctorCookie)
+      .expect(200);
+    expect(called.body.status).toBe(VisitStatus.CLINIC_CALLED);
+    await request(app.getHttpServer())
+      .post(`/api/visits/${visitId}/start-exam`)
+      .set('Cookie', nurseCookie)
+      .expect(403);
+    await request(app.getHttpServer())
+      .post(`/api/visits/${visitId}/start-exam`)
+      .set('Cookie', doctorCookie)
+      .expect(201);
+    const started = await db.getRepository(Visit).findOneByOrFail({ id: visitId });
+    expect(started.status).toBe(VisitStatus.IN_EXAMINATION);
+    expect(started.currentDoctorId).toBe(doctor.id);
+    await request(app.getHttpServer())
+      .post(`/api/visits/${visitId}/conclusion`)
+      .set('Cookie', doctorCookie)
+      .send({ icd10Code: '' })
+      .expect(400);
+    expect((await db.getRepository(Visit).findOneByOrFail({ id: visitId })).status).toBe(
+      VisitStatus.IN_EXAMINATION,
+    );
+    const conclusion = {
+      icd10Code: 'Z00.0',
+      icd10Name: 'KIỂM THỬ R1',
+      doctorNotes: 'Dữ liệu giả phục vụ QA',
+      items: [],
+    };
+    await request(app.getHttpServer())
+      .post(`/api/visits/${visitId}/conclusion`)
+      .set('Cookie', doctorCookie)
+      .send(conclusion)
+      .expect(200);
+    await request(app.getHttpServer())
+      .post(`/api/visits/${visitId}/conclusion`)
+      .set('Cookie', doctorCookie)
+      .send(conclusion)
+      .expect(409);
+    const dossier = await request(app.getHttpServer())
+      .get(`/api/visits/${visitId}`)
+      .set('Cookie', patientCookie)
+      .expect(200);
+    expect(dossier.body.status).toBe(VisitStatus.COMPLETED);
+    expect(dossier.body.prescription.icd10Code).toBe('Z00.0');
+    await request(app.getHttpServer())
+      .get(`/api/visits/${visitId}`)
+      .set('Cookie', outsiderCookie)
+      .expect(403);
+    const finished = await db.getRepository(Visit).findOneByOrFail({ id: visitId });
+    expect(finished.receptionistId).toBe(receptionist.id);
+    expect(finished.triageNurseId).toBe(nurse.id);
+  });
+
   async function completeFixture(id: string) {
     await db.getRepository(Visit).update(id, {
       nurseDeclaration: {
@@ -445,43 +513,35 @@ isolatedDescribe('Phase 1–3 isolated PostgreSQL workflow', () => {
     const labCookie = await asUser(lab),
       ownerCookie = await asUser(owner),
       otherCookie = await asUser(other);
-    const station = await db
-      .getRepository(Department)
-      .save({
-        code: 'P.701',
-        name: 'Lab kiểm thử',
-        roomType: RoomType.LABORATORY,
-        isActive: true,
-        maxQuotaPerSlot: 30,
-        avgServiceTimeMin: 10,
-        floor: 1,
-      });
-    const v = await db
-      .getRepository(Visit)
-      .save({
-        patientId: owner.id,
-        hallTicketNumber: 'LAB-001',
-        status: VisitStatus.PARACLINICAL_PENDING,
-      });
-    const first = await db
-      .getRepository(VisitStep)
-      .save({
-        visitId: v.id,
-        departmentId: station.id,
-        sequenceOrder: 1,
-        status: StepStatus.WAITING,
-        isReExam: false,
-      });
-    const second = await db
-      .getRepository(VisitStep)
-      .save({
-        visitId: v.id,
-        departmentId: station.id,
-        sequenceOrder: 2,
-        status: StepStatus.PENDING,
-        isReExam: false,
-        prerequisiteStepId: first.id,
-      });
+    const station = await db.getRepository(Department).save({
+      code: 'P.701',
+      name: 'Lab kiểm thử',
+      roomType: RoomType.LABORATORY,
+      isActive: true,
+      maxQuotaPerSlot: 30,
+      avgServiceTimeMin: 10,
+      floor: 1,
+    });
+    const v = await db.getRepository(Visit).save({
+      patientId: owner.id,
+      hallTicketNumber: 'LAB-001',
+      status: VisitStatus.PARACLINICAL_PENDING,
+    });
+    const first = await db.getRepository(VisitStep).save({
+      visitId: v.id,
+      departmentId: station.id,
+      sequenceOrder: 1,
+      status: StepStatus.WAITING,
+      isReExam: false,
+    });
+    const second = await db.getRepository(VisitStep).save({
+      visitId: v.id,
+      departmentId: station.id,
+      sequenceOrder: 2,
+      status: StepStatus.PENDING,
+      isReExam: false,
+      prerequisiteStepId: first.id,
+    });
     const list = await request(app.getHttpServer())
       .get('/api/paraclinical/worklist')
       .set('Cookie', labCookie)
@@ -540,5 +600,65 @@ isolatedDescribe('Phase 1–3 isolated PostgreSQL workflow', () => {
       .get('/api/paraclinical/' + second.id + '/result')
       .set('Cookie', otherCookie)
       .expect(403);
+  });
+  it('Reception desk mode requires explicit start before verification and exposes that capability to UI', async () => {
+    const previous = process.env.RECEPTION_DESK_SHIFTS_ENABLED;
+    process.env.RECEPTION_DESK_SHIFTS_ENABLED = 'true';
+    try {
+      const time = getBusinessTime(new Date(), [{ start: '00:00', end: '24:00' }]);
+      await db.getRepository(ReceptionDeskShift).save({
+        businessDate: time.businessDate,
+        shiftType: time.shiftType!,
+        deskCode: '01',
+        receptionistId: receptionist.id,
+        acceptingCalls: true,
+      });
+      const owner = await user(Role.PATIENT, 'desk-start');
+      const cookie = await asUser(owner);
+      const hall = await request(app.getHttpServer())
+        .post('/api/visits/hall-ticket')
+        .set('Cookie', cookie)
+        .set('Idempotency-Key', 'desk-mode-hall')
+        .send({})
+        .expect(201);
+      const id = hall.body.visitId;
+      await request(app.getHttpServer())
+        .put(`/api/visits/${id}/reception/call`)
+        .set('Cookie', deskCookie)
+        .expect(200);
+      const queue = await request(app.getHttpServer())
+        .get('/api/visits/reception/queue')
+        .set('Cookie', deskCookie)
+        .expect(200);
+      expect(
+        queue.body.find((x: { visitId: string }) => x.visitId === id).receptionWorkflowEnabled,
+      ).toBe(true);
+      const blocked = await request(app.getHttpServer())
+        .put(`/api/visits/${id}/verify`)
+        .set('Cookie', deskCookie)
+        .send({ nationalIdVerified: true })
+        .expect(409);
+      expect(JSON.stringify(blocked.body)).toContain('VERIFICATION_NOT_STARTED');
+      const first = await request(app.getHttpServer())
+        .put(`/api/visits/${id}/reception/start-verification`)
+        .set('Cookie', deskCookie)
+        .expect(200);
+      const again = await request(app.getHttpServer())
+        .put(`/api/visits/${id}/reception/start-verification`)
+        .set('Cookie', deskCookie)
+        .expect(200);
+      expect(again.body.verificationStartedAt).toBe(first.body.verificationStartedAt);
+      await request(app.getHttpServer())
+        .put(`/api/visits/${id}/verify`)
+        .set('Cookie', deskCookie)
+        .send({ nationalIdVerified: true })
+        .expect(200);
+      expect((await db.getRepository(Visit).findOneByOrFail({ id })).status).toBe(
+        VisitStatus.TRIAGE_PENDING,
+      );
+    } finally {
+      if (previous === undefined) delete process.env.RECEPTION_DESK_SHIFTS_ENABLED;
+      else process.env.RECEPTION_DESK_SHIFTS_ENABLED = previous;
+    }
   });
 });

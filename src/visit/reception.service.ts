@@ -243,6 +243,7 @@ export class ReceptionService {
       status: visit.status,
       returnReportedAt: visit.returnReportedAt,
       ...this.receptionTicketDetails(ticket),
+      receptionWorkflowEnabled: this.config.receptionDeskShiftsEnabled,
       ticketKind: ticket?.kind,
       ticketStatus: ticket?.status,
       callAttempts: ticket?.callAttempts,
@@ -1257,7 +1258,7 @@ export class ReceptionService {
           }));
         if (!schedule)
           throw clinicalConflict(
-            'ROOM_ACCESS_DENIED',
+            'ROOM_SCHEDULE_MISSING',
             'Phòng chưa có lịch bác sĩ tiếp nhận trong ca này.',
           );
         const [{ count }] = await manager.query(

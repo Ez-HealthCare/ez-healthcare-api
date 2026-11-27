@@ -34,12 +34,20 @@ export function recommendSymptoms(codes: string[], rules: MappingRule[]) {
         b.priorityWeight - a.priorityWeight ||
         a.symptomCode.localeCompare(b.symptomCode),
     );
+  // Initial routing is for consultation; emergency destinations require the separate review flow.
+  const eligible = matched.filter(
+    (rule) =>
+      rule.targetDepartment.roomType === 'CONSULTATION' ||
+      (rule.isRedFlag && rule.targetDepartment.roomType === 'EMERGENCY'),
+  );
   const candidates = [
-    ...new Map(matched.map((rule) => [rule.targetDepartment.code, rule.targetDepartment])).values(),
+    ...new Map(
+      eligible.map((rule) => [rule.targetDepartment.code, rule.targetDepartment]),
+    ).values(),
   ];
   const isRedFlag = matched.some((rule) => rule.isRedFlag);
   return {
-    status: matched.length ? (isRedFlag ? 'REVIEW_REQUIRED' : 'RECOMMENDED') : 'INSUFFICIENT_DATA',
+    status: isRedFlag ? 'REVIEW_REQUIRED' : candidates.length ? 'RECOMMENDED' : 'INSUFFICIENT_DATA',
     recommendedDepartment: candidates[0] ?? null,
     candidates,
     isRedFlag,
@@ -50,12 +58,13 @@ export function recommendSymptoms(codes: string[], rules: MappingRule[]) {
       departmentCode: rule.targetDepartment.code,
       priorityWeight: rule.priorityWeight,
     })),
-    missingInformation: matched.length
+    missingInformation: candidates.length
       ? []
       : ['Bổ sung triệu chứng theo danh mục hoặc ghi lý do chọn phòng thủ công.'],
-    message: matched.length
-      ? 'Gợi ý hỗ trợ Điều dưỡng, không thay thế chẩn đoán của Bác sĩ.'
-      : 'Chưa đủ căn cứ gợi ý',
+    message:
+      candidates.length || isRedFlag
+        ? 'Gợi ý hỗ trợ Điều dưỡng, không thay thế chẩn đoán của Bác sĩ.'
+        : 'Chưa đủ căn cứ gợi ý',
   };
 }
 

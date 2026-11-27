@@ -10,7 +10,7 @@ import { VisitSymptomsService } from './visit-symptoms.service';
 import { Visit } from './entities/visit.entity';
 import { Role } from '../user/enums/role.enum';
 
-const active = { code: 'P.204', name: 'Hô hấp', isActive: true };
+const active = { code: 'P.204', name: 'Hô hấp', isActive: true, roomType: 'CONSULTATION' };
 const rule = {
   id: 'rule',
   symptomCode: 'COUGH',
@@ -128,4 +128,37 @@ it('rejects a Patient save serialized after Nurse started triage', async () => {
   await expect(
     service.save('visit', { revision: 0 }, { id: 'patient', role: Role.PATIENT }),
   ).rejects.toThrow();
+});
+
+it('never recommends a laboratory as the initial consultation clinic', () => {
+  const labRule = {
+    ...rule,
+    priorityWeight: 10,
+    targetDepartment: { ...active, code: 'P.LAB', roomType: 'LABORATORY' },
+  };
+  const labOnly = recommendSymptoms(['COUGH'], [labRule]);
+  expect(labOnly.recommendedDepartment).toBeNull();
+  expect(labOnly.status).toBe('INSUFFICIENT_DATA');
+  expect(recommendSymptoms(['COUGH'], [labRule, rule]).recommendedDepartment?.code).toBe(
+    active.code,
+  );
+  expect(() => assertAssignmentReason('P.LAB', labOnly)).toThrow();
+});
+it('preserves emergency review without recommending an ordinary lab destination', () => {
+  const emergency = {
+    ...rule,
+    isRedFlag: true,
+    targetDepartment: { ...active, code: 'P.001', roomType: 'EMERGENCY' },
+  };
+  expect(recommendSymptoms(['COUGH'], [emergency])).toMatchObject({
+    status: 'REVIEW_REQUIRED',
+    isRedFlag: true,
+    recommendedDepartment: { code: 'P.001' },
+  });
+  const labFlag = { ...emergency, targetDepartment: { ...active, roomType: 'LABORATORY' } };
+  expect(recommendSymptoms(['COUGH'], [labFlag])).toMatchObject({
+    status: 'REVIEW_REQUIRED',
+    isRedFlag: true,
+    recommendedDepartment: null,
+  });
 });

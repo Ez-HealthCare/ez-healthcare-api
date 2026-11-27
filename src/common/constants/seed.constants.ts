@@ -232,7 +232,7 @@ export const SEED_USERS = [
 export const SEED_DEPARTMENTS = [
   {
     code: DEPARTMENT_CODES.RECEPTION,
-    name: 'Main Reception & Check-in Hall',
+    name: 'Khu tiếp nhận và đăng ký khám',
     roomType: RoomType.RECEPTION,
     floor: 1,
     avgServiceTimeMin: 5,
@@ -240,7 +240,7 @@ export const SEED_DEPARTMENTS = [
   },
   {
     code: DEPARTMENT_CODES.GENERAL_MEDICINE,
-    name: 'General Internal Medicine Clinic',
+    name: 'Phòng khám Nội tổng quát',
     roomType: RoomType.CONSULTATION,
     floor: 1,
     avgServiceTimeMin: 15,
@@ -248,7 +248,7 @@ export const SEED_DEPARTMENTS = [
   },
   {
     code: DEPARTMENT_CODES.CARDIOLOGY,
-    name: 'Cardiology Consultation Clinic',
+    name: 'Phòng khám Tim mạch',
     roomType: RoomType.CONSULTATION,
     floor: 1,
     avgServiceTimeMin: 15,
@@ -256,7 +256,7 @@ export const SEED_DEPARTMENTS = [
   },
   {
     code: DEPARTMENT_CODES.ULTRASOUND,
-    name: 'Abdominal Ultrasound Imaging',
+    name: 'Phòng siêu âm bụng',
     roomType: RoomType.LABORATORY,
     floor: 1,
     avgServiceTimeMin: 12,
@@ -264,7 +264,7 @@ export const SEED_DEPARTMENTS = [
   },
   {
     code: DEPARTMENT_CODES.PULMONOLOGY,
-    name: 'Pulmonology Consultation Clinic',
+    name: 'Phòng khám Hô hấp',
     roomType: RoomType.CONSULTATION,
     floor: 1,
     avgServiceTimeMin: 15,
@@ -272,7 +272,7 @@ export const SEED_DEPARTMENTS = [
   },
   {
     code: DEPARTMENT_CODES.NEPHROLOGY,
-    name: 'Nephrology & Urology Clinic',
+    name: 'Phòng khám Thận - Tiết niệu',
     roomType: RoomType.CONSULTATION,
     floor: 1,
     avgServiceTimeMin: 15,
@@ -280,7 +280,7 @@ export const SEED_DEPARTMENTS = [
   },
   {
     code: DEPARTMENT_CODES.GERIATRICS,
-    name: 'Geriatrics Consultation Clinic',
+    name: 'Phòng khám Lão khoa',
     roomType: RoomType.CONSULTATION,
     floor: 1,
     avgServiceTimeMin: 15,
@@ -288,7 +288,7 @@ export const SEED_DEPARTMENTS = [
   },
   {
     code: DEPARTMENT_CODES.SURGERY,
-    name: 'General Surgery Consultation Clinic',
+    name: 'Phòng khám Ngoại tổng quát',
     roomType: RoomType.CONSULTATION,
     floor: 1,
     avgServiceTimeMin: 15,
@@ -296,7 +296,7 @@ export const SEED_DEPARTMENTS = [
   },
   {
     code: DEPARTMENT_CODES.BLOOD_LAB,
-    name: 'Hematology & Blood Laboratory',
+    name: 'Phòng xét nghiệm Huyết học',
     roomType: RoomType.LABORATORY,
     floor: 2,
     avgServiceTimeMin: 8,
@@ -304,7 +304,7 @@ export const SEED_DEPARTMENTS = [
   },
   {
     code: DEPARTMENT_CODES.URINALYSIS,
-    name: 'Urinalysis Laboratory',
+    name: 'Phòng xét nghiệm nước tiểu',
     roomType: RoomType.LABORATORY,
     floor: 2,
     avgServiceTimeMin: 10,
@@ -312,7 +312,7 @@ export const SEED_DEPARTMENTS = [
   },
   {
     code: DEPARTMENT_CODES.CHEST_XRAY,
-    name: 'Chest X-Ray Imaging Suite',
+    name: 'Phòng chụp X-quang ngực',
     roomType: RoomType.LABORATORY,
     floor: 3,
     avgServiceTimeMin: 10,
@@ -320,7 +320,7 @@ export const SEED_DEPARTMENTS = [
   },
   {
     code: DEPARTMENT_CODES.EMERGENCY,
-    name: 'Emergency Resuscitation Unit (STAT)',
+    name: 'Phòng hồi sức cấp cứu',
     roomType: RoomType.EMERGENCY,
     floor: 1,
     avgServiceTimeMin: 5,

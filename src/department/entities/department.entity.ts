@@ -1,9 +1,15 @@
-import { Column, Entity, Index } from 'typeorm';
+import { vietnameseDepartmentName } from '../department-labels';
+import { AfterLoad, Column, Entity, Index } from 'typeorm';
 import { BaseEntity } from '../../database/entities/base.entity';
 import { RoomType } from '../enums/room-type.enum';
 
 @Entity('departments')
 export class Department extends BaseEntity {
+  @AfterLoad()
+  localizeName() {
+    if (this.name) this.name = vietnameseDepartmentName(this.name);
+  }
+
   @Column({ type: 'varchar', length: 50, unique: true })
   @Index('idx_departments_code')
   code: string;
