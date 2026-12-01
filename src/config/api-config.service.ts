@@ -34,6 +34,10 @@ export class ApiConfigService {
     return this.portNumber('PORT', DEFAULT_API_PORT);
   }
 
+  get commitSha(): string | null {
+    return this.value('RENDER_GIT_COMMIT') || null;
+  }
+
   get database() {
     return {
       type: 'postgres' as const,

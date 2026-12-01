@@ -1,68 +1,424 @@
-name: Deploy API to Render
+name: CI/CD Pipeline - API
 
 on:
+  pull_request:
+    branches: [main, feat-eta, feat-admin]
+  push:
+    branches: [main, feat-eta]
   workflow_dispatch:
     inputs:
       branch:
-        description: 'Branch to build and deploy (for example: feat-eta)'
+        description: 'Branch, tag, or commit SHA to deploy/rollback (for example: feat-eta)'
         required: true
         default: feat-eta
         type: string
 
 permissions:
   contents: read
+  packages: write
 
 concurrency:
-  group: render-deploy
-  cancel-in-progress: false
+  group: api-cicd-${{ github.event_name == 'pull_request' && github.head_ref || 'deploy-target' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  HUSKY: '0'
+  NODE_VERSION: '24'
 
 jobs:
-  deploy:
+  stage-1-lint-static:
+    name: 'Stage 1: Lint & Static Analysis'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      HUSKY: '0'
-
+    timeout-minutes: 10
+    outputs:
+      commit_sha: ${{ steps.meta.outputs.commit_sha }}
+      repo_lower: ${{ steps.meta.outputs.repo_lower }}
     steps:
-      - name: Check deploy hook configuration
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.branch || '' }}
+          persist-credentials: false
+
+      - name: Resolve immutable commit SHA and lowercase repository
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "commit_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "repo_lower=${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - run: npm ci --include=dev
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm run oxlint
+
+  stage-2-build:
+    name: 'Stage 2: Build Application'
+    needs: stage-1-lint-static
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.stage-1-lint-static.outputs.commit_sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - run: npm ci --include=dev
+      - run: npm run build
+
+  stage-3-test-coverage:
+    name: 'Stage 3: Automated Tests & Coverage'
+    needs: stage-1-lint-static
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.stage-1-lint-static.outputs.commit_sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - run: npm ci --include=dev
+      - name: Run unit tests with coverage report
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run test:cov -- --runInBand --roots src \
+            --collectCoverageFrom="src/**/*.ts" \
+            --collectCoverageFrom="!src/**/*.spec.ts" \
+            --collectCoverageFrom="!src/database/migrations/**" \
+            --collectCoverageFrom="!src/database/seeds/**" \
+            --collectCoverageFrom="!src/config/**" \
+            --coverageReporters=text-summary \
+            --coverageReporters=json-summary \
+            --coverageReporters=lcov | tee coverage-summary.txt
+          {
+            echo "### Backend Test & Coverage Summary (\`${{ needs.stage-1-lint-static.outputs.commit_sha }}\`)"
+            echo '```'
+            tail -n 15 coverage-summary.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload coverage artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-coverage-report
+          path: coverage/
+          retention-days: 30
+
+  stage-4-security-scan:
+    name: 'Stage 4: Security & Secret Scan'
+    needs: stage-1-lint-static
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.stage-1-lint-static.outputs.commit_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Scan repository secrets with Gitleaks
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -sSL https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz -o /tmp/gitleaks.tar.gz
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          /tmp/gitleaks detect --source . --config .gitleaks.toml --redact --verbose --exit-code 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - run: npm ci --include=dev
+      - name: Audit production dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          npm audit --omit=dev --json > npm-audit-report.json
+          audit_exit=$?
+          set -e
+          node -e '
+            const fs = require("fs");
+            const raw = fs.readFileSync("npm-audit-report.json", "utf8");
+            let report;
+            try { report = JSON.parse(raw); } catch {
+              console.error("Invalid npm audit JSON output (possible registry/network failure).");
+              process.exit(1);
+            }
+            if (report.error || !report.metadata || !report.metadata.vulnerabilities) {
+              console.error("npm audit failed before producing vulnerability metadata:", report.error || raw);
+              process.exit(1);
+            }
+            const v = report.metadata.vulnerabilities;
+            if (typeof v.critical !== "number") {
+              console.error("Malformed audit metadata: missing numeric critical count.");
+              process.exit(1);
+            }
+            console.log("Audit summary:", JSON.stringify(v));
+            if (v.critical > 0) {
+              console.error(`Blocked: ${v.critical} critical vulnerability(ies) found.`);
+              process.exit(1);
+            }
+          '
+
+      - name: Upload dependency audit artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-security-audit
+          path: npm-audit-report.json
+          retention-days: 30
+
+  stage-5-docker-package:
+    name: 'Stage 5: Docker Packaging & Versioning'
+    needs: [stage-1-lint-static, stage-2-build, stage-3-test-coverage, stage-4-security-scan]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.stage-1-lint-static.outputs.commit_sha }}
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: ${{ github.event_name != 'pull_request' && vars.ENABLE_GHCR_PUSH == 'true' }}
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build Docker image with OCI version metadata
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          push: ${{ github.event_name != 'pull_request' && vars.ENABLE_GHCR_PUSH == 'true' }}
+          tags: |
+            ghcr.io/${{ needs.stage-1-lint-static.outputs.repo_lower }}:sha-${{ needs.stage-1-lint-static.outputs.commit_sha }}
+            ghcr.io/${{ needs.stage-1-lint-static.outputs.repo_lower }}:latest
+          labels: |
+            org.opencontainers.image.revision=${{ needs.stage-1-lint-static.outputs.commit_sha }}
+            org.opencontainers.image.version=sha-${{ needs.stage-1-lint-static.outputs.commit_sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  stage-6-deploy-render:
+    name: 'Stage 6: Auto Deploy to Render'
+    needs: [stage-1-lint-static, stage-5-docker-package]
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      deploy_sha: ${{ needs.stage-1-lint-static.outputs.commit_sha }}
+      deploy_id: ${{ steps.trigger.outputs.deploy_id }}
+      hook_status: ${{ steps.trigger.outputs.hook_status }}
+    steps:
+      - name: Request Render deployment of checked commit
+        id: trigger
+        shell: bash
         env:
           RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          DEPLOY_SHA: ${{ needs.stage-1-lint-static.outputs.commit_sha }}
         run: |
+          set -euo pipefail
           if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
             echo "::error::Add the RENDER_DEPLOY_HOOK_URL repository secret first."
             exit 1
           fi
-
-      - name: Check out the selected branch
-        id: checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: refs/heads/${{ inputs.branch }}
-          persist-credentials: false
-
-      - name: Set up Node.js
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '24'
-          cache: npm
-
-      - run: npm ci --include=dev
-      - run: npm run lint
-      - run: npm test -- --runInBand
-      - run: npm run build
-
-      - name: Request Render deployment of the checked commit
-        env:
-          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
-        run: |
-          DEPLOY_SHA=$(git rev-parse HEAD)
-          status=$(curl --silent --show-error --max-time 60 \
-            --output /dev/null --write-out '%{http_code}' \
+          response=$(curl --silent --show-error --max-time 60 \
+            --write-out '\n%{http_code}' \
             --get --data-urlencode "ref=$DEPLOY_SHA" \
             "$RENDER_DEPLOY_HOOK_URL")
-          if [ "$status" != "200" ] && [ "$status" != "202" ]; then
-            echo "::error::Render rejected the deploy request (HTTP $status)."
+          status=$(printf '%s\n' "$response" | tail -n1)
+          body=$(printf '%s\n' "$response" | sed '$d')
+          deploy_id=""
+          if [ "$status" = "200" ]; then
+            deploy_id=$(node -e '
+              try {
+                const d = JSON.parse(process.argv[1]);
+                const id = typeof d?.deploy?.id === "string"
+                  ? d.deploy.id.trim()
+                  : typeof d?.id === "string"
+                    ? d.id.trim()
+                    : "";
+                console.log(id);
+              } catch { console.log(""); }
+            ' "$body")
+            if [ -z "$deploy_id" ]; then
+              echo "::error::Render returned HTTP 200 without a valid deploy_id: $body"
+              exit 1
+            fi
+          elif [ "$status" = "202" ]; then
+            echo "::error::Render queued the deploy request (HTTP 202) behind an active deploy and did not issue a deploy_id; ending unverified without re-triggering."
+            exit 1
+          else
+            echo "::error::Render rejected the deploy request (HTTP $status): $body"
             exit 1
           fi
-          printf 'Render accepted deployment of `%s`. Check Render Deploys until it is Live.\n' \
-            "$DEPLOY_SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo "hook_status=$status" >> "$GITHUB_OUTPUT"
+          echo "deploy_id=$deploy_id" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Render Deployment Requested"
+            echo "- **Version SHA:** \`$DEPLOY_SHA\`"
+            echo "- **Hook HTTP Status:** \`$status\`"
+            echo "- **Render Deploy ID:** \`$deploy_id\`"
+            echo "- **Rollback:** Trigger \`workflow_dispatch\` with an earlier commit SHA or tag."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  stage-7-post-deploy-health:
+    name: 'Stage 7: Post-Deploy Health Check'
+    needs: [stage-1-lint-static, stage-6-deploy-render]
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Wait for Render deploy live and verify health SHA
+        shell: bash
+        env:
+          API_HEALTH_URL: https://ez-healthcare-api.onrender.com/api/health
+          RENDER_API_BASE: https://api.render.com/v1
+          EXPECTED_SHA: ${{ needs.stage-1-lint-static.outputs.commit_sha }}
+          DEPLOY_ID: ${{ needs.stage-6-deploy-render.outputs.deploy_id }}
+          HOOK_STATUS: ${{ needs.stage-6-deploy-render.outputs.hook_status }}
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ vars.RENDER_SERVICE_ID }}
+          INITIAL_DELAY_SECONDS: '15'
+          POLL_INTERVAL_SECONDS: '15'
+          POLL_TIMEOUT_SECONDS: '540'
+        run: |
+          set -euo pipefail
+          if [ -z "${RENDER_API_KEY:-}" ] || [ -z "${RENDER_SERVICE_ID:-}" ]; then
+            echo "::error::Missing RENDER_API_KEY secret or RENDER_SERVICE_ID variable required to verify Render deploy status."
+            exit 1
+          fi
+          if [ -z "${DEPLOY_ID:-}" ]; then
+            echo "::error::Missing deploy_id from Stage 6."
+            exit 1
+          fi
+
+          sleep "$INITIAL_DELAY_SECONDS"
+          deadline=$(( $(date +%s) + POLL_TIMEOUT_SECONDS ))
+          deploy_live=0
+          render_status=""
+          attempt=0
+
+          while [ "$(date +%s)" -lt "$deadline" ]; do
+            attempt=$((attempt + 1))
+            if [ "$deploy_live" -eq 0 ]; then
+              render_res=$(curl --silent --max-time 10 --write-out '\n%{http_code}' \
+                -H "Authorization: Bearer $RENDER_API_KEY" \
+                "$RENDER_API_BASE/services/$RENDER_SERVICE_ID/deploys/$DEPLOY_ID" || printf '\n000')
+              render_code=$(printf '%s\n' "$render_res" | tail -n1)
+              render_body=$(printf '%s\n' "$render_res" | sed '$d')
+              if [ "$render_code" = "401" ] || [ "$render_code" = "403" ] || [ "$render_code" = "404" ]; then
+                echo "::error::Render API rejected deploy lookup for $DEPLOY_ID (HTTP $render_code): $render_body"
+                exit 1
+              fi
+              if [ "$render_code" = "200" ]; then
+                render_check=$(node -e '
+                  try {
+                    const d = JSON.parse(process.argv[1]);
+                    const expected = process.argv[2];
+                    const status = typeof d?.status === "string" ? d.status : "";
+                    const commitId = typeof d?.commit?.id === "string" ? d.commit.id : "";
+                    if (!status) {
+                      console.log("INVALID");
+                      process.exit(0);
+                    }
+                    if (status === "live" && commitId && commitId !== expected) {
+                      console.log("COMMIT_MISMATCH:" + commitId);
+                      process.exit(0);
+                    }
+                    console.log("STATUS:" + status);
+                  } catch { console.log("INVALID"); }
+                ' "$render_body" "$EXPECTED_SHA")
+                echo "Attempt $attempt: Render deploy $DEPLOY_ID -> $render_check"
+                case "$render_check" in
+                  STATUS:live)
+                    deploy_live=1
+                    render_status="live"
+                    ;;
+                  STATUS:build_failed|STATUS:update_failed|STATUS:canceled|STATUS:pre_deploy_failed|STATUS:deactivated)
+                    echo "::error::Render deploy $DEPLOY_ID terminated with $render_check."
+                    exit 1
+                    ;;
+                  COMMIT_MISMATCH:*)
+                    echo "::error::Render deploy $DEPLOY_ID is live for $render_check instead of $EXPECTED_SHA."
+                    exit 1
+                    ;;
+                esac
+              else
+                echo "Attempt $attempt: Render API HTTP $render_code"
+              fi
+
+              if [ "$deploy_live" -eq 0 ]; then
+                sleep "$POLL_INTERVAL_SECONDS"
+                continue
+              fi
+            fi
+
+            response=$(curl --silent --max-time 10 --write-out '\n%{http_code}' "$API_HEALTH_URL" || printf '\n000')
+            code=$(printf '%s\n' "$response" | tail -n1)
+            json=$(printf '%s\n' "$response" | sed '$d')
+            echo "Attempt $attempt: Health HTTP $code - $json"
+            if [ "$code" = "200" ]; then
+              verify_result=$(node -e '
+                try {
+                  const data = JSON.parse(process.argv[1]);
+                  const expected = process.argv[2];
+                  if (data.status !== "ok" || data.database !== "up") {
+                    console.log("UNHEALTHY");
+                    process.exit(0);
+                  }
+                  if (!data.commitSha) {
+                    console.log("MISSING_SHA");
+                    process.exit(0);
+                  }
+                  if (data.commitSha !== expected) {
+                    console.log("OLD_COMMIT:" + data.commitSha);
+                    process.exit(0);
+                  }
+                  console.log("SHA_MATCH");
+                } catch { console.log("INVALID_JSON"); }
+              ' "$json" "$EXPECTED_SHA")
+              if [ "$verify_result" = "SHA_MATCH" ]; then
+                {
+                  echo "### Post-Deploy Health Check Passed"
+                  echo "- **Endpoint:** $API_HEALTH_URL"
+                  echo "- **HTTP Status:** $code"
+                  echo "- **Render Deploy Status:** \`$render_status\` (\`$DEPLOY_ID\`)"
+                  echo "- **Verified Commit SHA:** \`$EXPECTED_SHA\`"
+                  echo "- **Hook Status:** \`$HOOK_STATUS\`"
+                  echo "- **Payload:** \`$json\`"
+                } >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+              echo "Waiting for exact SHA match after live deploy ($verify_result != $EXPECTED_SHA)..."
+            fi
+            sleep "$POLL_INTERVAL_SECONDS"
+          done
+          echo "::error::Deployment verification failed for deploy_id=$DEPLOY_ID commitSha=$EXPECTED_SHA within ${POLL_TIMEOUT_SECONDS}s (deploy_live=$deploy_live)."
+          exit 1
