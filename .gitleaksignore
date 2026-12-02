@@ -1,0 +1,8 @@
+# Placeholder session hash in the isolated Phase 1-3 E2E fixture.
+5e64fdfec7f076911edb0c2938a55e3ad3fbea15:test/phase123.e2e-spec.ts:generic-api-key:37
+# Synthetic reset password passed to a service with mocked repositories.
+9266e9c5bb7ac55f74cc24b2f2b6114d47b6fd4c:src/admin/admin.service.spec.ts:generic-api-key:182
+# Signing key for the isolated PostgreSQL integration test stack.
+db3d1f9b980b851037857979cc5450455a4aa295:compose.integration.yml:generic-api-key:39
+# Public CircleCI badge placeholder copied from the NestJS README.
+2a9bec3f6a9b9c7a34337147cec6c8c01a3c4290:README.md:generic-api-key:5

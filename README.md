@@ -18,6 +18,31 @@
 
 **Ez-HealthCare API** is the core backend service powering the Ez-HealthCare ecosystem. Engineered with **NestJS 12**, **TypeScript**, and **PostgreSQL**, this repository provides a high-performance, modular, and maintainable foundation for healthcare management, consultations, and medical service workflows.
 
+### Phase B outpatient flow
+
+The current live flow is `patient profile + symptom request → receptionist issues a
+HALL ticket → receptionist calls the next number → receptionist verifies CCCD/BHYT
+→ nurse intake and routing → clinic ticket → doctor call/start examination`.
+Queue counters are atomic PostgreSQL upserts keyed by ticket kind, room and
+business date; tickets retain reissue history and issuing mutations require an
+`Idempotency-Key`. The business timezone is `Asia/Ho_Chi_Minh`; configure the two
+daily issuance windows with `QUEUE_ISSUANCE_WINDOWS`.
+
+PATIENT is owner-scoped. RECEPTIONIST owns HALL queue issuance, calling and
+administrative verification; NURSE owns intake and clinic routing. DOCTOR is
+restricted by `DoctorSchedule`, and ADMIN has no implicit clinical
+permission. Notifications are persisted and exposed through list/read endpoints.
+Phase C adds transactional clinical mutations, one-current-ticket database
+constraints, concurrent idempotency replay and API-boundary expiration. Staff can
+list expired hall tickets at `GET /visits/reception/expired` and reissue them while
+preserving the original Visit and ticket history.
+
+The receptionist's live queue contains only HALL tickets in `ACTIVE` or `CALLED`
+state. Verification is permitted only while the ticket is `CALLED`; a successful
+verification completes the HALL ticket and moves the visit to `TRIAGE_PENDING`, so
+it no longer appears in the reception queue. The current receptionist API does not
+surface appointment check-in, pause, or recall actions.
+
 ### Key Highlights
 
 - **Modern Architecture**: Clean modular structure following official NestJS enterprise patterns.
@@ -73,11 +98,97 @@ api/
 
 ## 🚀 Getting Started
 
+### Partner startup on branch repair
+
+Keep sibling folders named `api` and `dashboard`, both on `repair`. Follow the
+[PowerShell team quick start](https://github.com/Ez-HealthCare/ez-healthcare-dashboard/blob/repair/README.md#partner-quick-start-powershell)
+for either the all-Docker demo or local FE/BE with Docker DB/Mailpit. It includes
+first-time env setup, migration/seed, URLs, demo accounts and stop commands.
+
+Daily local API command is `npm run dev` (or `npm run start:dev`), port **3000**;
+dashboard `npm run dev` uses **3001**. Start the database configured in this repo's
+`.env` and Mailpit first. Do not start Docker API alongside the local API.
+Node.js **24** is the validated runtime. Real `.env`/secrets are not in Git:
+copy `.env.example` only if `.env` does not exist, then set your own credentials.
+
+An existing developer DB may use 5432; the isolated dashboard Compose auth-test
+DB uses 5434. Preserve existing DB settings/data. On a fresh isolated test DB only:
+
+```powershell
+npm ci
+npm run build
+node --loader ./esm-loader.mjs dist/database/setup.js
+node --loader ./esm-loader.mjs dist/database/seeds/seed.js
+npm run dev
+```
+
+`setup.js` runs all pending migrations; the full idempotent seed writes demo
+accounts, departments, triage rules and today's doctor schedules.
+For an existing DB, back up and inspect pending migrations first, then approve
+the required changes instead of blindly running setup/seed. Never reset a volume
+to fix an auth error. Read-only migration status after building:
+
+```powershell
+node --loader ./esm-loader.mjs node_modules/typeorm/cli.js migration:show -d dist/database/data-source.js
+```
+
+`AddAuthSessions1792050000000` is required for current auth: it creates
+`auth_sessions`, widens `patient_otps.otpCode` from varchar(10) to varchar(64), and
+invalidates old OTPs. Without it an email can arrive but OTP persistence returns 500. A migration executed on another machine is not applied to your DB by Git
+pull. Request a fresh OTP after migration; observe the 60-second resend limit.
+Do not truncate hashes or enable `DB_SYNC` as a workaround. The earlier local
+auth repair applied only this migration; NEWS2/audit remains pending on that DB.
+
+### Application configuration
+
+Local startup: configure this repo's ignored `.env` (`PORT=3000`, database
+credentials, JWT/signature keys, `CORS_ORIGINS=http://localhost:3001` and
+`OTP_DELIVERY_URL=http://localhost:8025/api/v1/send`). Copy `.env.example` only
+on first setup; do not overwrite existing credentials. Start that database and
+Mailpit before using `npm run dev` (alias of `npm run start:dev`). Frontend runs
+separately on port 3001 with `npm run dev` in `../dashboard`.
+
+All npm start variants reuse `esm-loader.mjs` for the existing extensionless ESM
+imports, matching Docker. `start`/`start:dev`/`start:debug` use the Nest CLI's shell
+exec option; `start:prod` runs the compiled entry with the same loader. Port comes
+from `ApiConfigService` and `.env` (default 3000); process env overrides still apply.
+Do not run the Docker API and local API simultaneously on port 3000. This repo's
+local database and the dashboard Compose auth-test database are distinct; preserve
+the configured credentials/database and do not reseed or recreate volumes to start.
+
+Import the global `ApiConfigModule` once in `AppModule`. Runtime consumers inject
+`ApiConfigService` from `src/config/api-config.service.ts`, not `ConfigService`,
+`dotenv` or `process.env`:
+
+```ts
+constructor(private readonly config: ApiConfigService) {}
+// this.config.database, .port, .jwtSecret, .signatureSecret,
+// .corsOrigins, .otpDelivery, .isProduction
+```
+
+The service reads `.env` through the installed Nest config module. Process env
+takes precedence. It parses port numbers/boolean flags, validates HTTP(S) mail
+URLs and exact CORS origins, and checks production JWT secrets before consumers
+initialize. Validation errors name the setting without echoing secret values.
+`DB_SYNC`/`DB_LOGGING` must be `true` or `false`; ports must be in 1–65535.
+Missing OTP delivery remains an explicit unavailable service, never a fake OTP.
+
+CLI/migration/seed code uses `ApiConfigService.fromEnvironment().database` after
+loading `.env` through that factory. This shares the same database parsing without
+requiring a Nest container, JWT or mail configuration. It does not open a database
+connection by itself. Static business values stay in `src/common/constants/`.
+ESLint prevents runtime consumers outside `src/config/` from bypassing this boundary.
+
+Existing defaults are preserved; production still requires a JWT secret of at
+least 32 characters. Set `SIGNATURE_SECRET` to a strong deployment-specific HMAC
+key: the legacy fallback is retained for compatibility, not a production key.
+See `.env.example`; never log or return the config object.
+
 ### Prerequisites
 
 Ensure you have the following installed on your machine:
 
-- **Node.js**: `v18.x` or `v20.x` or later
+- **Node.js**: `v24.x` (validated local/Docker runtime)
 - **npm**: `v9.x` or later
 - **PostgreSQL**: `v14+` running locally or via Docker
 
@@ -167,6 +278,9 @@ Once started:
 ## 🧪 Testing
 
 ```bash
+# Format, lint, unit tests and build
+npm run validate
+
 # Unit tests
 npm run test
 
@@ -178,6 +292,10 @@ npm run test:cov
 
 # End-to-end (e2e) tests
 npm run test:e2e
+
+# Disposable PostgreSQL 17 integration (tmpfs; does not touch the demo volume)
+docker compose -f compose.integration.yml up --build --abort-on-container-exit --exit-code-from integration-tests
+docker compose -f compose.integration.yml down
 ```
 
 ---
