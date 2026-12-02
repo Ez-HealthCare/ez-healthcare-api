@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main, feat-eta, feat-admin]
   push:
-    branches: [main, feat-eta]
+    branches: [main]
   workflow_dispatch:
     inputs:
       branch:
