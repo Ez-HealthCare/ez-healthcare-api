@@ -2,15 +2,15 @@ name: CI/CD Pipeline - API
 
 on:
   pull_request:
-    branches: [main, feat-eta, feat-admin]
+    branches: [main]
   push:
     branches: [main]
   workflow_dispatch:
     inputs:
       branch:
-        description: 'Branch, tag, or commit SHA to deploy/rollback (for example: feat-eta)'
+        description: 'Branch, tag, or commit SHA to deploy/rollback (for example: main)'
         required: true
-        default: feat-eta
+        default: main
         type: string
 
 permissions:
