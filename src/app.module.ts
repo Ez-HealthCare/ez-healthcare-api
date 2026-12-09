@@ -1,3 +1,4 @@
+import { ServicePointModule } from './service-point/service-point.module';
 import { APP_FILTER } from '@nestjs/core';
 import { DepartmentUnavailableFilter } from './common/department-unavailable.filter';
 import { Module } from '@nestjs/common';
@@ -17,6 +18,7 @@ import { NotificationModule } from './notification/notification.module';
 
 @Module({
   imports: [
+    ServicePointModule,
     ApiConfigModule,
     DatabaseModule,
     AuditModule,

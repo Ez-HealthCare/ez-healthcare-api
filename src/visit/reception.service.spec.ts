@@ -44,6 +44,7 @@ function setup(departmentCode = 'NO') {
     patient,
     status: VisitStatus.TRIAGE_PENDING,
     triageStartedAt: new Date(),
+    triageNurseId: actor.id,
     receptionistId: 'receptionist',
     hallTicketNumber: 'A-001',
     isPriority: true,
@@ -83,8 +84,17 @@ function setup(departmentCode = 'NO') {
         };
       return { find: async () => [] };
     },
-    query: async () => [{ count: 0 }],
+    query: async (sql: string) => {
+      if (sql.includes('FROM nurse_desk_shifts s JOIN service_points'))
+        return [{ id: 'shift', nurse_id: actor.id, point_id: 'point' }];
+      if (sql.includes('SELECT DISTINCT s.point_id')) return [];
+      if (sql.includes('SELECT id FROM users')) return [{ id: actor.id }];
+      if (sql.includes('SELECT nurse_id')) return [{ nurse_id: actor.id }];
+      if (sql.includes('SELECT id FROM visits')) return [];
+      return [{ count: 0 }];
+    },
   };
+  Object.assign(visitRepo, { manager });
   const queue = {
     transaction: async (callback: any) => callback(manager),
     lockVisit: async () => visit,
@@ -312,7 +322,7 @@ it('does not treat a legacy completion timestamp as a complete triage', async ()
       'legacy',
     ),
   ).rejects.toMatchObject({ response: { code: 'INTAKE_INCOMPLETE' }, status: 409 });
-  await service.startTriage(visit.id);
+  await service.startTriage(visit.id, actor);
   expect(visit.intakeCompletedAt).toBeNull();
 });
 
@@ -371,7 +381,7 @@ it('requires a fresh arrival for an old triage visit, then allows the next patie
     canStartTriage: true,
     triageNeedsArrivalConfirmation: false,
   });
-  await service.startTriage(visit.id);
+  await service.startTriage(visit.id, actor);
   expect(visit.triageStartedAt).toBeInstanceOf(Date);
 });
 
@@ -380,7 +390,7 @@ it('excludes yesterday even if its arrival was refreshed today and blocks reopen
   visit.createdAt = new Date(Date.now() - 7 * 86400000);
   visit.triageArrivedAt = new Date();
   expect(await service.getTriageQueue()).toEqual([]);
-  await expect(service.startTriage(visit.id)).rejects.toMatchObject({
+  await expect(service.startTriage(visit.id, actor)).rejects.toMatchObject({
     response: { code: 'VISIT_DAY_CLOSED' },
   });
   await expect(service.recordIntake(visit.id, normal, actor)).rejects.toMatchObject({

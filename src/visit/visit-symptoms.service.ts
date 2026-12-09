@@ -1,3 +1,4 @@
+import { assertTriageOwner } from '../service-point/triage-point-policy';
 import { toSymptomDeclaration } from './symptom-workflow';
 import { assertNurseVisitToday, isNurseVisitToday } from './nurse-day';
 import { ConflictException, ForbiddenException, Injectable } from '@nestjs/common';
@@ -43,6 +44,7 @@ export class VisitSymptomsService {
       this.authorize(visit, actor);
       assertNurseVisitToday(visit);
       const patient = actor.role === Role.PATIENT;
+      if (!patient) await assertTriageOwner(manager, visit, actor);
       if (patient) assertPatientDeclarationEditable(visit, actor.id);
       else if (
         visit.status !== VisitStatus.TRIAGE_PENDING ||
@@ -133,6 +135,8 @@ export class VisitSymptomsService {
       triageStartedAt: visit.triageStartedAt ?? null,
       patientEditable: editable,
       nurseEditable:
+        actor.role === Role.NURSE &&
+        visit.triageNurseId === actor.id &&
         isNurseVisitToday(visit) &&
         !!visit.triageStartedAt &&
         !visit.intakeCompletedAt &&

@@ -1,3 +1,8 @@
+import {
+  activeTriageShifts,
+  claimTriagePoint,
+  assertTriageOwner,
+} from '../service-point/triage-point-policy';
 import { toSymptomDeclaration } from './symptom-workflow';
 import { reviewClinicalSnapshot } from './clinical-snapshot';
 import { assertClinicCapacity } from './clinic-capacity';
@@ -88,6 +93,12 @@ export class ReceptionService {
         'Bạn chưa được phân quầy trong ca hiện tại.',
       );
     }
+    const [point] = await manager.query(
+      "SELECT id FROM service_points WHERE kind='RECEPTION' AND code=$1 AND status='ACTIVE'",
+      [desk.deskCode],
+    );
+    if (!point)
+      throw clinicalForbidden('RECEPTION_DESK_ACCESS_DENIED', 'Quầy đã tạm dừng hoặc lưu trữ.');
     return desk;
   }
 
@@ -108,12 +119,24 @@ export class ReceptionService {
 
   async getReceptionDesk(receptionistId: string) {
     const manager = this.tickets.manager;
-    const desk = await this.currentDesk(manager, receptionistId);
+    let desk = await this.currentDesk(manager, receptionistId);
+    if (!desk) {
+      const [held] = await manager.query(
+        `SELECT s.id FROM reception_desk_shifts s JOIN queue_tickets t ON t.reception_desk_shift_id=s.id WHERE s.receptionist_id=$1 AND t.status='CALLED' AND t.reception_released_at IS NULL ORDER BY s.shift_ends_at DESC LIMIT 1`,
+        [receptionistId],
+      );
+      if (held) desk = await manager.getRepository(ReceptionDeskShift).findOneBy({ id: held.id });
+    }
     if (!desk) return null;
+    const [point] = await manager.query(
+      "SELECT name,location FROM service_points WHERE kind='RECEPTION' AND code=$1",
+      [desk.deskCode],
+    );
     const held = await this.heldTicket(manager, desk.deskCode);
     return {
       code: desk.deskCode,
-      name: 'Quầy tiếp đón ' + desk.deskCode,
+      name: point?.name ?? 'Quầy tiếp đón ' + desk.deskCode,
+      location: point?.location ?? '',
       shiftDate: desk.shiftDate,
       shiftStartsAt: desk.shiftStartsAt,
       shiftEndsAt: desk.shiftEndsAt,
@@ -274,6 +297,14 @@ export class ReceptionService {
       symptomOnset: visit.symptomOnset,
       symptomSeverity: visit.symptomSeverity,
       triageStartedAt: visit.triageStartedAt,
+      triageNurseId: visit.triageNurseId,
+      triageDesk: visit.triageDeskShift?.point
+        ? {
+            name: visit.triageDeskShift.point.name,
+            code: visit.triageDeskShift.point.code,
+            location: visit.triageDeskShift.point.location,
+          }
+        : null,
       patientDeclaration: toSymptomDeclaration(visit.patientDeclaration),
       nurseDeclaration: toSymptomDeclaration(visit.nurseDeclaration),
       intakeCompleted: isIntakeReady(visit),
@@ -295,6 +326,8 @@ export class ReceptionService {
     const ticket = await this.tickets
       .createQueryBuilder('ticket')
       .innerJoinAndSelect('ticket.visit', 'visit')
+      .leftJoinAndSelect('visit.triageDeskShift', 'triageDeskShift')
+      .leftJoinAndSelect('triageDeskShift.point', 'triagePoint')
       .leftJoinAndSelect('visit.currentDepartment', 'department')
       .leftJoinAndSelect('visit.vital', 'vital')
       .where('visit.patient_id = :patientId', { patientId })
@@ -327,6 +360,13 @@ export class ReceptionService {
       hallTicketNumber: visit.hallTicketNumber,
       clinicTicketNumber: visit.clinicTicketNumber,
       status: visit.status,
+      triageDesk: visit.triageDeskShift?.point
+        ? {
+            name: visit.triageDeskShift.point.name,
+            code: visit.triageDeskShift.point.code,
+            location: visit.triageDeskShift.point.location,
+          }
+        : null,
       returnReportedAt: visit.returnReportedAt,
       room: visit.currentDepartment
         ? { code: visit.currentDepartment.code, name: visit.currentDepartment.name }
@@ -420,10 +460,11 @@ export class ReceptionService {
     });
   }
 
-  async startTriage(id: string) {
+  async startTriage(id: string, actor: Actor) {
     return this.queue.transaction(async (manager) => {
       const visit = await this.queue.lockVisit(manager, id);
       assertNurseVisitToday(visit);
+      await claimTriagePoint(manager, visit, actor);
       visit.vital =
         (await manager.getRepository(VisitVital).findOne({ where: { visitId: id } })) ?? undefined;
       if (visit.status !== VisitStatus.TRIAGE_PENDING || isIntakeReady(visit)) {
@@ -442,6 +483,17 @@ export class ReceptionService {
       visit.intakeCompletedAt = null as unknown as Date;
       if (!this.config.downstreamEta) {
         visit.triageStartedAt = new Date();
+        await this.audit.log(
+          {
+            action: 'START_TRIAGE',
+            actorId: actor.id,
+            actorRole: actor.role,
+            targetEntityType: 'Visit',
+            targetEntityId: id,
+            metadata: { shiftId: visit.triageDeskShiftId },
+          },
+          manager,
+        );
         await manager.getRepository(Visit).save(visit);
         return { started: true };
       }
@@ -463,9 +515,7 @@ export class ReceptionService {
           new Date(row.triageArrivedAt!.getTime() + VN_OFFSET_MS).toISOString().slice(0, 10) ===
             businessDate,
       );
-      if (today.filter((row) => row.triageStartedAt).length >= config.triageCounters) {
-        throw clinicalConflict('VISIT_STATE_CONFLICT', 'All triage counters are occupied.');
-      }
+
       const next = today
         .filter((row) => !row.triageStartedAt)
         .sort((a, b) =>
@@ -481,6 +531,17 @@ export class ReceptionService {
         );
       }
       visit.triageStartedAt = new Date();
+      await this.audit.log(
+        {
+          action: 'START_TRIAGE',
+          actorId: actor.id,
+          actorRole: actor.role,
+          targetEntityType: 'Visit',
+          targetEntityId: id,
+          metadata: { shiftId: visit.triageDeskShiftId },
+        },
+        manager,
+      );
       await manager.getRepository(Visit).save(visit);
       return { started: true };
     });
@@ -524,8 +585,20 @@ export class ReceptionService {
           triageArrivedAt: Not(IsNull()),
         },
       });
+      const activeDesks = await activeTriageShifts(this.visits.manager, now);
+      const activeIds = new Set(activeDesks.map((s: { id: string }) => s.id));
+      counters = activeDesks.length;
+      if (!counters) return result;
+      const { shiftEndsAt } = getBusinessTime(now, windows);
+      if (!shiftEndsAt) return result;
+      closesAt = new Date(Math.min(closesAt.getTime(), shiftEndsAt.getTime()));
       starts = rows
-        .filter((row) => isNurseVisitToday(row) && today(row.triageStartedAt))
+        .filter(
+          (row) =>
+            isNurseVisitToday(row) &&
+            today(row.triageStartedAt) &&
+            activeIds.has(row.triageDeskShiftId ?? ''),
+        )
         .map((row) => row.triageStartedAt!);
       waiting = rows.filter(
         (row) => isNurseVisitToday(row) && !row.triageStartedAt && today(row.triageArrivedAt),
@@ -712,7 +785,7 @@ export class ReceptionService {
     };
   }
 
-  async getTriageQueue() {
+  async getTriageQueue(actor?: Actor) {
     const today = getBusinessTime(new Date(), this.config.queueIssuanceWindows).businessDate;
     const { start, end } = nurseDayBounds(today);
     const rows = await this.visits.find({
@@ -733,6 +806,18 @@ export class ReceptionService {
       visit.triageArrivedAt &&
       new Date(visit.triageArrivedAt.getTime() + VN_OFFSET_MS).toISOString().slice(0, 10) ===
         businessDate;
+    const activeDesks = await activeTriageShifts(this.visits.manager);
+    const ownDesk = actor
+      ? activeDesks.find((s: { nurse_id: string }) => s.nurse_id === actor.id)
+      : undefined;
+    const occupiedPoints = await this.visits.manager.query(
+      `SELECT DISTINCT s.point_id FROM visits v JOIN nurse_desk_shifts s ON s.id=v.triage_desk_shift_id WHERE v.status='TRIAGE_PENDING' AND v.created_at >= $1 AND v.created_at < $2`,
+      [start, end],
+    );
+    const occupiedIds = new Set(occupiedPoints.map((s: { point_id: string }) => s.point_id));
+    const canReceive = actor
+      ? !!ownDesk && !occupiedIds.has(ownDesk.point_id)
+      : activeDesks.some((s: { point_id: string }) => !occupiedIds.has(s.point_id));
     let next: Visit | undefined;
     if (config) {
       visits.sort((a, b) =>
@@ -742,7 +827,7 @@ export class ReceptionService {
         ),
       );
       const eligible = visits.filter((visit) => isReadyToday(visit) && !isIntakeReady(visit));
-      if (eligible.filter((visit) => visit.triageStartedAt).length < config.triageCounters) {
+      if (canReceive) {
         next = eligible.find((visit) => !visit.triageStartedAt);
       }
     }
@@ -756,7 +841,7 @@ export class ReceptionService {
               ? 'waiting'
               : 'travelling'
           : undefined,
-      canStartTriage: next?.id === visit.id,
+      canStartTriage: canReceive && (config ? next?.id === visit.id : !visit.triageStartedAt),
       triageNeedsArrivalConfirmation:
         !!config && !isIntakeReady(visit) && !visit.triageStartedAt && !isReadyToday(visit),
     }));
@@ -1225,6 +1310,7 @@ export class ReceptionService {
       async (manager) => {
         const visit = await this.queue.lockVisit(manager, id);
         assertNurseVisitToday(visit);
+        await assertTriageOwner(manager, visit, actor);
         const patient = await manager
           .getRepository(User)
           .findOne({ where: { id: visit.patientId } });
@@ -1367,6 +1453,7 @@ export class ReceptionService {
     return this.queue.transaction(async (manager) => {
       const visit = await this.queue.lockVisit(manager, id);
       assertNurseVisitToday(visit);
+      await assertTriageOwner(manager, visit, actor);
       if (!visit.triageStartedAt)
         throw new BadRequestException('Bắt đầu sàng lọc trước khi hoàn tất phiếu.');
       if (visit.nurseDeclaration && dto.declarationRevision !== visit.nurseDeclaration.revision)

@@ -1,3 +1,4 @@
+import { NurseDeskShift } from '../../service-point/entities/nurse-desk-shift.entity';
 import type { VisitClinicalSnapshot } from '../clinical-snapshot';
 import type { SymptomDeclaration } from '../symptom-workflow';
 import { Check, Column, Entity, Index, JoinColumn, ManyToOne, OneToMany, OneToOne } from 'typeorm';
@@ -38,6 +39,16 @@ export class Visit extends BaseEntity {
 
   @Column({ name: 'nurse_declaration', type: 'jsonb', nullable: true })
   nurseDeclaration?: SymptomDeclaration | null;
+
+  @Index('idx_visits_triage_desk', { where: 'triage_desk_shift_id IS NOT NULL' })
+  @Column({ name: 'triage_desk_shift_id', type: 'uuid', nullable: true })
+  triageDeskShiftId?: string | null;
+  @ManyToOne(() => NurseDeskShift, { nullable: true, onDelete: 'NO ACTION' })
+  @JoinColumn({
+    name: 'triage_desk_shift_id',
+    foreignKeyConstraintName: 'visits_triage_desk_shift_id_fkey',
+  })
+  triageDeskShift?: NurseDeskShift;
 
   @Column({ name: 'triage_nurse_id', type: 'uuid', nullable: true })
   triageNurseId?: string;

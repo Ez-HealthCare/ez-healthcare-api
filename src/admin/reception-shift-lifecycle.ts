@@ -29,6 +29,13 @@ export async function createReceptionDeskShift(
         );
       const shifts = manager.getRepository(ReceptionDeskShift);
       const deskCode = normalizeReceptionDeskCode(dto.deskCode) as string;
+      const [point] = await manager.query(
+        "SELECT id FROM service_points WHERE kind='RECEPTION' AND code=$1 AND status='ACTIVE'",
+        [deskCode],
+      );
+      if (!point) throw new ConflictException('Chọn quầy tiếp đón đang hoạt động trong danh mục.');
+      if (isPastAdminShift(dto.shiftDate, dto.shiftType))
+        throw new ConflictException('Không phân công ca đã kết thúc.');
       const existingDesk = await shifts.findOne({
         where: { shiftDate: dto.shiftDate, shiftType: dto.shiftType, deskCode },
       });

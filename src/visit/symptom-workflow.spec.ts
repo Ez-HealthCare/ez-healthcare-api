@@ -72,10 +72,12 @@ function setup() {
     id: 'visit',
     createdAt: new Date(),
     patientId: 'patient',
+    triageNurseId: 'nurse',
     status: VisitStatus.HALL_WAITING,
   });
   let chain: Promise<unknown> = Promise.resolve();
   const manager = {
+    query: async () => [{ id: 'nurse' }],
     getRepository: (entity: unknown) =>
       entity === Visit ? { save: async () => visit } : { find: async () => [rule] },
   };
