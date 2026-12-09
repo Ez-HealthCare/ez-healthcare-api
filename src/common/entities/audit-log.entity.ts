@@ -1,6 +1,11 @@
-import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
+import { Check, Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 
 @Entity('audit_logs')
+@Check('ck_audit_action_present', `length(btrim(action)) > 0`)
+@Check('ck_audit_target_type_present', `length(btrim(target_entity_type)) > 0`)
+@Check('ck_audit_actor_role_present', `actor_role IS NULL OR length(btrim(actor_role)) > 0`)
+@Check('ck_audit_metadata_object', `metadata IS NULL OR jsonb_typeof(metadata) = 'object'`)
+@Check('ck_audit_created_finite', `isfinite(created_at)`)
 export class AuditLog {
   @PrimaryGeneratedColumn('uuid')
   id: string;

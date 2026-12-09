@@ -1,0 +1,112 @@
+{
+  "version": "pilot-keywords-v1.1",
+  "status": "TECHNICAL_PREVIEW",
+  "language": "vi",
+  "rules": [
+    {
+      "id": "KW-RESP-01",
+      "finding": "COUGH",
+      "label": "Ho",
+      "departmentCode": "P.105",
+      "kind": "DIRECT",
+      "aliases": ["ho nhiều", "ho khan", "ho liên tục", "ho dai dẳng"]
+    },
+    {
+      "id": "KW-RESP-02",
+      "finding": "PRODUCTIVE_COUGH",
+      "label": "Ho có đờm",
+      "departmentCode": "P.105",
+      "kind": "DIRECT",
+      "aliases": ["ho có đờm", "ho có đàm", "ho có đòm", "ho khạc đờm", "ho ra đờm"]
+    },
+    {
+      "id": "KW-RESP-03",
+      "finding": "PROLONGED_COUGH",
+      "label": "Ho kéo dài",
+      "departmentCode": "P.105",
+      "kind": "DIRECT",
+      "aliases": ["ho kéo dài", "ho lâu ngày"]
+    },
+    {
+      "id": "KW-RESP-04",
+      "finding": "THROAT_IRRITATION",
+      "label": "Đau hoặc rát họng",
+      "departmentCode": "P.105",
+      "kind": "SUPPORTING",
+      "aliases": ["rát cổ", "rát họng", "đau họng", "đau cổ họng"]
+    },
+    {
+      "id": "KW-CARD-01",
+      "finding": "BP_FOLLOWUP",
+      "label": "Kiểm tra hoặc tái khám huyết áp",
+      "departmentCode": "P.103",
+      "kind": "CONTEXT",
+      "aliases": [
+        "tái khám huyết áp",
+        "kiểm tra huyết áp",
+        "đo lại huyết áp",
+        "tái khám tăng huyết áp"
+      ]
+    },
+    {
+      "id": "KW-CARD-02",
+      "finding": "BP_HISTORY",
+      "label": "Người bệnh khai tiền sử tăng huyết áp",
+      "departmentCode": "P.103",
+      "kind": "CONTEXT",
+      "aliases": [
+        "tiền sử tăng huyết áp",
+        "đã được chẩn đoán tăng huyết áp",
+        "đang điều trị tăng huyết áp"
+      ]
+    },
+    {
+      "id": "KW-URO-01",
+      "finding": "DYSURIA",
+      "label": "Đau hoặc buốt khi tiểu",
+      "departmentCode": "P.106",
+      "kind": "DIRECT",
+      "aliases": ["tiểu buốt", "đái buốt", "đau khi tiểu", "đau khi đi tiểu"]
+    },
+    {
+      "id": "KW-URO-02",
+      "finding": "URINARY_FREQUENCY",
+      "label": "Tiểu nhiều lần",
+      "departmentCode": "P.106",
+      "kind": "DIRECT",
+      "aliases": ["tiểu nhiều lần", "đái nhiều lần", "tiểu lắt nhắt"]
+    },
+    {
+      "id": "KW-URO-03",
+      "finding": "HEMATURIA",
+      "label": "Người bệnh khai nước tiểu có máu",
+      "departmentCode": "P.106",
+      "kind": "DIRECT",
+      "aliases": ["tiểu ra máu", "đái ra máu", "nước tiểu có máu", "tiểu máu"]
+    },
+    {
+      "id": "KW-URO-04",
+      "finding": "FLANK_PAIN",
+      "label": "Đau vùng hông lưng",
+      "departmentCode": "P.106",
+      "kind": "DIRECT",
+      "aliases": ["đau hông lưng", "đau vùng hông lưng", "đau vùng mạn sườn"]
+    },
+    {
+      "id": "KW-GENERAL-01",
+      "finding": "NONSPECIFIC",
+      "label": "Thông tin chưa đủ để gợi ý chuyên khoa",
+      "departmentCode": null,
+      "kind": "SUPPORTING",
+      "aliases": ["đau đầu", "chóng mặt", "mệt mỏi", "đau lưng", "ho", "tiểu nhiều"]
+    },
+    {
+      "id": "KW-REVIEW-01",
+      "finding": "URGENT_REVIEW",
+      "label": "Thông tin cần nhân viên y tế đánh giá trực tiếp",
+      "departmentCode": null,
+      "kind": "REVIEW",
+      "aliases": ["khó thở", "đau ngực", "tức ngực", "ho ra máu", "ngất xỉu", "co giật"]
+    }
+  ]
+}

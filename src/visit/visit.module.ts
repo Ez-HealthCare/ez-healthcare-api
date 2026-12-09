@@ -1,4 +1,3 @@
-import { ReceptionRequest } from '../reception-request/entities/reception-request.entity';
 import { VisitSymptomsService } from './visit-symptoms.service';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -23,8 +22,6 @@ import { QueueTicketService } from './queue-ticket.service';
 import { ReceptionService } from './reception.service';
 import { ReceptionRealtimeService } from './reception-realtime.service';
 import { ClinicQueueService } from './clinic-queue.service';
-import { Appointment } from '../appointment/entities/appointment.entity';
-import { AppointmentService } from '../appointment/appointment.service';
 
 @Module({
   imports: [
@@ -42,8 +39,6 @@ import { AppointmentService } from '../appointment/appointment.service';
       QueueTicket,
       ReceptionDeskShift,
       ReceptionEtaForecast,
-      Appointment,
-      ReceptionRequest,
     ]),
     TriageModule,
     NotificationModule,
@@ -56,7 +51,6 @@ import { AppointmentService } from '../appointment/appointment.service';
     ReceptionService,
     ReceptionRealtimeService,
     ClinicQueueService,
-    AppointmentService,
   ],
   exports: [VisitService, QueueTicketService, ReceptionService, ClinicQueueService],
 })

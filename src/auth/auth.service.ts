@@ -1,3 +1,4 @@
+import { matchesOtpHash } from './otp-hash';
 import {
   BadRequestException,
   ConflictException,
@@ -239,7 +240,7 @@ export class AuthService {
         return new HttpException(OTP_LOCKED_MESSAGE, 429);
       }
       if (record.expiresAt <= new Date()) return new BadRequestException('OTP has expired.');
-      if (!timingSafeEqual(Buffer.from(record.otpCode), Buffer.from(hash(dto.otpCode)))) {
+      if (!matchesOtpHash(record.otpCode, dto.otpCode)) {
         record.failedAttempts += 1;
         if (record.failedAttempts >= OTP_MAX_ATTEMPTS)
           record.lockedUntil = new Date(Date.now() + OTP_LOCKOUT_MS);
@@ -389,7 +390,7 @@ export class AuthService {
       }
       if (record.expiresAt <= new Date()) return new BadRequestException('Mã OTP đã hết hạn.');
 
-      if (record.otpCode !== hash(dto.otpCode)) {
+      if (!matchesOtpHash(record.otpCode, dto.otpCode)) {
         record.failedAttempts += 1;
         if (record.failedAttempts >= OTP_MAX_ATTEMPTS) {
           record.lockedUntil = new Date(Date.now() + OTP_LOCKOUT_MS);

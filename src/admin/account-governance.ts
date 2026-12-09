@@ -79,7 +79,7 @@ export async function updateManagedAccount(
       const [work] = await manager.query(
         `SELECT
         (SELECT count(*)::int FROM doctor_schedules WHERE doctor_id=$1 AND "shiftDate">=$2::date) AS "doctorSchedules",
-        (SELECT count(*)::int FROM reception_desk_shifts WHERE receptionist_id=$1 AND business_date>=$2::date) AS "receptionShifts",
+        (SELECT count(*)::int FROM reception_desk_shifts WHERE receptionist_id=$1 AND shift_date>=$2::date) AS "receptionShifts",
         (SELECT count(*)::int FROM visits WHERE current_doctor_id=$1 AND status NOT IN ('COMPLETED','CANCELLED')) AS "doctorVisits",
         (SELECT count(*)::int FROM visits WHERE triage_nurse_id=$1 AND status IN ('RECEPTION_VERIFIED','TRIAGE_PENDING') AND created_at>=($2::date::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh')) AS "nurseVisits",
         (SELECT count(*)::int FROM queue_tickets t JOIN reception_desk_shifts s ON s.id=t.reception_desk_shift_id
@@ -127,8 +127,12 @@ export async function updateManagedAccount(
       user.name = dto.name.trim();
     }
     if (dto.gender !== undefined) {
-      if (!['Nam', 'Nữ'].includes(dto.gender))
+      if (!['MALE', 'FEMALE'].includes(dto.gender))
         throw new BadRequestException('Vui lòng chọn Nam hoặc Nữ.');
+      if (dto.gender === 'MALE' && user.isPregnant)
+        throw new BadRequestException(
+          'Cần đối chiếu và cập nhật thai kỳ trước khi đổi giới tính sang Nam.',
+        );
       user.gender = dto.gender;
     }
     if (dto.role !== undefined) user.role = dto.role;

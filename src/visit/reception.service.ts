@@ -1,7 +1,11 @@
+import { toSymptomDeclaration } from './symptom-workflow';
+import { reviewClinicalSnapshot } from './clinical-snapshot';
+import { assertClinicCapacity } from './clinic-capacity';
 import { assertNurseVisitToday, isNurseVisitToday, nurseDayBounds } from './nurse-day';
 import { hasCompleteVitals, isIntakeReady } from './intake-readiness';
 import { TriageRule } from '../triage/entities/triage-rule.entity';
-import { assertAssignmentReason, recommendSymptoms, validateDeclaration } from './symptom-workflow';
+import { assertKeywordReview, recommendVisitSymptoms } from './keyword-review';
+import { assertAssignmentReason, validateDeclaration } from './symptom-workflow';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, Not, IsNull, MoreThan, Repository, Raw } from 'typeorm';
@@ -31,7 +35,6 @@ import {
   QueueTicketStatus,
 } from './enums/queue-ticket.enum';
 import { VisitStatus } from './enums/visit-status.enum';
-import { calculateNews2 } from './news2-calculator';
 import { QueueTicketService } from './queue-ticket.service';
 import { ageOnDate } from './hall-priority';
 import { estimateReceptionStart } from './reception-eta';
@@ -74,7 +77,7 @@ export class ReceptionService {
     if (!shiftType) return null;
     return manager
       .getRepository(ReceptionDeskShift)
-      .findOneBy({ businessDate, shiftType, receptionistId });
+      .findOneBy({ shiftDate: businessDate, shiftType, receptionistId });
   }
 
   private async requireDesk(manager: EntityManager, receptionistId: string) {
@@ -111,7 +114,9 @@ export class ReceptionService {
     return {
       code: desk.deskCode,
       name: 'Quầy tiếp đón ' + desk.deskCode,
-      businessDate: desk.businessDate,
+      shiftDate: desk.shiftDate,
+      shiftStartsAt: desk.shiftStartsAt,
+      shiftEndsAt: desk.shiftEndsAt,
       shiftType: desk.shiftType,
       acceptingCalls: desk.acceptingCalls,
       workflowEnabled: this.config.receptionDeskShiftsEnabled,
@@ -259,18 +264,18 @@ export class ReceptionService {
           ticket?.businessDate ??
             getBusinessTime(new Date(), this.config.queueIssuanceWindows).businessDate,
         ),
-        isPregnant: visit.patient.gender === 'FEMALE' && !!visit.patient.isPregnant,
+        gender: visit.patient.gender,
+        isPregnant: visit.clinicalSnapshot?.isPregnant ?? undefined,
         nationalId: visit.patient.nationalId,
         insuranceCardNumber: visit.patient.insuranceCardNumber,
-        allergies: visit.patient.allergies,
+        allergies: visit.clinicalSnapshot?.allergies ?? undefined,
       },
       chiefComplaint: visit.chiefComplaint,
       symptomOnset: visit.symptomOnset,
-      symptomDuration: visit.symptomDuration,
       symptomSeverity: visit.symptomSeverity,
       triageStartedAt: visit.triageStartedAt,
-      patientDeclaration: visit.patientDeclaration,
-      nurseDeclaration: visit.nurseDeclaration,
+      patientDeclaration: toSymptomDeclaration(visit.patientDeclaration),
+      nurseDeclaration: toSymptomDeclaration(visit.nurseDeclaration),
       intakeCompleted: isIntakeReady(visit),
       intakeNeedsCompletion: !!visit.intakeCompletedAt && !isIntakeReady(visit),
       isPriority: visit.isPriority,
@@ -502,7 +507,7 @@ export class ReceptionService {
     if (!window || localTime.slice(0, 10) !== businessDate) return result;
     const midnight = Date.parse(businessDate + 'T00:00:00Z') - VN_OFFSET_MS;
     const [hours, minutes] = window.end.split(':').map(Number);
-    const closesAt = new Date(midnight + (hours * 60 + minutes) * 60_000);
+    let closesAt = new Date(midnight + (hours * 60 + minutes) * 60_000);
     const dayEnd = midnight + 86_400_000;
     const today = (date?: Date | null) =>
       !!date && date.getTime() >= midnight && date.getTime() < dayEnd;
@@ -526,7 +531,9 @@ export class ReceptionService {
         (row) => isNurseVisitToday(row) && !row.triageStartedAt && today(row.triageArrivedAt),
       );
     } else {
-      const { shiftType } = getBusinessTime(now, windows);
+      const { shiftType, shiftEndsAt } = getBusinessTime(now, windows);
+      if (!shiftType || !shiftEndsAt) return result;
+      closesAt = new Date(Math.min(closesAt.getTime(), shiftEndsAt.getTime()));
       const schedule =
         shiftType &&
         (await this.visits.manager.getRepository(DoctorSchedule).findOne({
@@ -840,7 +847,7 @@ export class ReceptionService {
         const desk = await this.requireDesk(manager, actor.id);
         const next = await this.findNextHallTicket(
           manager.getRepository(QueueTicket),
-          desk.businessDate,
+          desk.shiftDate,
         );
         if (next?.visitId !== id) {
           throw clinicalConflict('VISIT_STATE_CONFLICT', 'Hãy gọi lượt đủ điều kiện đầu hàng.');
@@ -1209,6 +1216,8 @@ export class ReceptionService {
       isPriority: !!dto.isPriority,
       priorityReason: dto.priorityReason ?? '',
       overrideReason: dto.overrideReason?.trim() ?? '',
+      keywordReviewConfirmed: dto.keywordReviewConfirmed ?? false,
+      keywordReviewToken: dto.keywordReviewToken ?? '',
     });
     return this.queue.runIdempotent(
       idempotencyKey,
@@ -1239,7 +1248,8 @@ export class ReceptionService {
         const rules = await manager
           .getRepository(TriageRule)
           .find({ relations: { targetDepartment: true } });
-        const recommendation = recommendSymptoms(visit.nurseDeclaration?.symptomCodes ?? [], rules);
+        const recommendation = recommendVisitSymptoms(visit, rules);
+        assertKeywordReview(recommendation, dto);
         assertAssignmentReason(dto.departmentCode, recommendation, dto.overrideReason);
         if (!department) {
           throw new NotFoundException(`Department with code ${dto.departmentCode} not found`);
@@ -1250,38 +1260,7 @@ export class ReceptionService {
             'Phòng đã chọn không tiếp nhận phân phòng khám thường. Vui lòng chọn phòng khám đang hoạt động; phòng cấp cứu dùng luồng xử lý riêng.',
           );
         }
-        const { shiftType } = getBusinessTime(new Date(), this.config.queueIssuanceWindows);
-        const schedule =
-          shiftType &&
-          (await manager.getRepository(DoctorSchedule).findOne({
-            where: { departmentId: department.id, shiftDate: new Date(businessDate), shiftType },
-          }));
-        if (!schedule)
-          throw clinicalConflict(
-            'ROOM_SCHEDULE_MISSING',
-            'Phòng chưa có lịch bác sĩ tiếp nhận trong ca này.',
-          );
-        const [{ count }] = await manager.query(
-          `SELECT COUNT(DISTINCT visit_id)::int AS count
-             FROM queue_tickets
-            WHERE kind = $1 AND scope_key = $2 AND business_date = $3
-              AND status IN ($4, $5, $6, $7)`,
-          [
-            QueueTicketKind.CLINIC,
-            department.code,
-            businessDate,
-            QueueTicketStatus.ACTIVE,
-            QueueTicketStatus.CALLED,
-            QueueTicketStatus.PAUSED,
-            QueueTicketStatus.COMPLETED,
-          ],
-        );
-        if (Number(count) >= department.maxQuotaPerSlot) {
-          throw clinicalConflict(
-            'ROOM_QUOTA_REACHED',
-            `Clinic ${dto.departmentCode} has reached its daily quota.`,
-          );
-        }
+        const capacity = await assertClinicCapacity(manager, department, businessDate, id);
         let isPriority = !!dto.isPriority;
         let priorityReason = dto.priorityReason;
         if (patient.dateOfBirth) {
@@ -1328,7 +1307,8 @@ export class ReceptionService {
             idempotencyKey,
             operation,
             requestFingerprint: fingerprint,
-            queuedAt: new Date(),
+            createdAt: capacity.admittedAt,
+            queuedAt: capacity.admittedAt,
             expiresAt,
           }),
         );
@@ -1349,6 +1329,22 @@ export class ReceptionService {
               clinicTicketNumber: displayNumber,
               departmentCode: department.code,
               overrideReason: dto.overrideReason?.trim(),
+              keywordReview: recommendation.keywordReview.required
+                ? {
+                    confirmed: true,
+                    version: recommendation.keywordReview.version,
+                    token: recommendation.keywordReview.token,
+                    reviewReasons: recommendation.keywordReview.reviewReasons,
+                    evidence: recommendation.keywordReview.evidence.map((item) => ({
+                      ruleId: item.ruleId,
+                      finding: item.finding,
+                      assertion: item.assertion,
+                      source: item.source,
+                      revision: item.revision,
+                      departmentCode: item.departmentCode,
+                    })),
+                  }
+                : null,
               recommendationStatus: recommendation.status,
               evidence: recommendation.evidence,
               isPriority,
@@ -1387,12 +1383,16 @@ export class ReceptionService {
         visit.nurseDeclaration?.noCurrentSymptoms ??
         visit.patientDeclaration?.noCurrentSymptoms ??
         false;
-      validateDeclaration({
-        chiefComplaint: dto.chiefComplaint,
-        symptomCodes: codes,
-        noCurrentSymptoms,
-        completed: true,
-      });
+      validateDeclaration(
+        {
+          chiefComplaint: dto.chiefComplaint,
+          symptomCodes: codes,
+          noCurrentSymptoms,
+          completed: true,
+          freeTextSymptomsVerified: dto.freeTextSymptomsVerified,
+        },
+        true,
+      );
       const knownRules = await manager.getRepository(TriageRule).find();
       if (codes.some((code) => !knownRules.some((rule) => rule.symptomCode === code)))
         throw new BadRequestException('Mã triệu chứng không còn trong danh mục.');
@@ -1424,9 +1424,7 @@ export class ReceptionService {
         throw new BadRequestException(
           'Nhập đầy đủ sáu chỉ số sinh hiệu hợp lệ trước khi hoàn tất sàng lọc.',
         );
-      const news2 = calculateNews2(dto);
-      const isRedFlag =
-        dto.spo2 < 90 || dto.bloodPressureSystolic < 90 || news2.score >= 7 || !!dto.isRedFlag;
+      const isRedFlag = dto.spo2 < 90 || dto.bloodPressureSystolic < 90 || !!dto.isRedFlag;
       const vitalRepo = manager.getRepository(VisitVital);
       let vital = await vitalRepo.findOne({ where: { visitId: id } });
       vital ??= vitalRepo.create({ visitId: id, nurseId: actor.id });
@@ -1440,27 +1438,31 @@ export class ReceptionService {
         respiratoryRate: dto.respiratoryRate,
         weightKg: dto.weightKg,
         heightCm: dto.heightCm,
-        news2Score: news2.score,
-        news2Risk: news2.risk,
         notes: dto.notes,
         isRedFlag,
         redFlagReason: isRedFlag
-          ? dto.redFlagReason || `Clinical red flag (NEWS2 ${news2.score})`
+          ? dto.redFlagReason ||
+            (dto.spo2 < 90
+              ? 'SpO₂ dưới ngưỡng cảnh báo'
+              : dto.bloodPressureSystolic < 90
+                ? 'Huyết áp tâm thu dưới ngưỡng cảnh báo'
+                : 'Dấu hiệu nguy cấp đã được xác minh')
           : undefined,
       });
       Object.assign(visit, {
         chiefComplaint: dto.chiefComplaint.trim(),
         symptomOnset: dto.symptomOnset,
-        symptomDuration: dto.symptomDuration,
         symptomSeverity: dto.symptomSeverity,
         intakeCompletedAt: new Date(),
         triageNurseId: actor.id,
         nurseDeclaration: {
           chiefComplaint: dto.chiefComplaint.trim(),
           symptomCodes: [...new Set(codes)],
+          patientNote: dto.patientNote?.trim() ?? visit.nurseDeclaration?.patientNote,
+          freeTextSymptomsVerified:
+            !noCurrentSymptoms && !codes.length && dto.freeTextSymptomsVerified === true,
           noCurrentSymptoms,
           symptomOnset: dto.symptomOnset,
-          symptomDuration: dto.symptomDuration,
           symptomSeverity: dto.symptomSeverity,
           completed: true,
           revision: (visit.nurseDeclaration?.revision ?? 0) + 1,
@@ -1470,7 +1472,19 @@ export class ReceptionService {
       });
       visit.isPriority ||= !!dto.isPriority;
       visit.priorityReason ||= dto.priorityReason;
-      if (dto.allergies) patient.allergies = dto.allergies;
+      if (dto.isPregnant === true && patient.gender !== 'FEMALE')
+        throw new BadRequestException(
+          'Chỉ ghi nhận mang thai cho hồ sơ giới tính Nữ đã được đối chiếu.',
+        );
+      visit.clinicalSnapshot = reviewClinicalSnapshot(
+        visit.clinicalSnapshot,
+        patient,
+        dto,
+        actor.id,
+      );
+      if (dto.allergies !== undefined)
+        patient.allergies = visit.clinicalSnapshot.allergies ?? undefined;
+      if (dto.isPregnant !== undefined) patient.isPregnant = dto.isPregnant;
       if (isRedFlag) {
         const emergency = await manager
           .getRepository(Department)
@@ -1493,7 +1507,11 @@ export class ReceptionService {
           actorRole: actor.role,
           targetEntityType: 'Visit',
           targetEntityId: id,
-          metadata: { status: visit.status, news2Score: news2.score, isRedFlag },
+          metadata: {
+            status: visit.status,
+            isRedFlag,
+            freeTextSymptomsVerified: visit.nurseDeclaration?.freeTextSymptomsVerified ?? false,
+          },
         },
         manager,
       );

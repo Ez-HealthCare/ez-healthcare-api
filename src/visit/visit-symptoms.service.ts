@@ -1,3 +1,4 @@
+import { toSymptomDeclaration } from './symptom-workflow';
 import { assertNurseVisitToday, isNurseVisitToday } from './nurse-day';
 import { ConflictException, ForbiddenException, Injectable } from '@nestjs/common';
 import { QueueTicketService } from './queue-ticket.service';
@@ -6,11 +7,8 @@ import { TriageRule } from '../triage/entities/triage-rule.entity';
 import { Role } from '../user/enums/role.enum';
 import { VisitStatus } from './enums/visit-status.enum';
 import { SymptomDeclarationDto } from './dto/symptom-declaration.dto';
-import {
-  assertPatientDeclarationEditable,
-  recommendSymptoms,
-  validateDeclaration,
-} from './symptom-workflow';
+import { assertPatientDeclarationEditable, validateDeclaration } from './symptom-workflow';
+import { recommendVisitSymptoms } from './keyword-review';
 import { AuditService } from '../common/audit.service';
 
 type Actor = { id: string; role: Role };
@@ -70,7 +68,6 @@ export class VisitSymptomsService {
         symptomCodes: [...new Set(input.symptomCodes ?? [])],
         noCurrentSymptoms: !!input.noCurrentSymptoms,
         symptomOnset: input.symptomOnset,
-        symptomDuration: input.symptomDuration,
         symptomSeverity: input.symptomSeverity,
         patientNote: input.patientNote?.trim(),
         completed: !!input.completed,
@@ -106,12 +103,7 @@ export class VisitSymptomsService {
       const rules = await manager
         .getRepository(TriageRule)
         .find({ relations: { targetDepartment: true } });
-      const declaration = visit.nurseDeclaration ?? visit.patientDeclaration;
-      return {
-        ...recommendSymptoms(declaration?.symptomCodes ?? [], rules),
-        revision: declaration?.revision ?? 0,
-        source: visit.nurseDeclaration ? 'NURSE' : 'PATIENT',
-      };
+      return recommendVisitSymptoms(visit, rules);
     });
   }
 
@@ -133,8 +125,11 @@ export class VisitSymptomsService {
       ].includes(visit.status);
     return {
       visitId: visit.id,
-      patientDeclaration: visit.patientDeclaration ?? null,
-      nurseDeclaration: actor.role === Role.NURSE ? (visit.nurseDeclaration ?? null) : undefined,
+      patientDeclaration: toSymptomDeclaration(visit.patientDeclaration) ?? null,
+      nurseDeclaration:
+        actor.role === Role.NURSE
+          ? (toSymptomDeclaration(visit.nurseDeclaration) ?? null)
+          : undefined,
       triageStartedAt: visit.triageStartedAt ?? null,
       patientEditable: editable,
       nurseEditable:

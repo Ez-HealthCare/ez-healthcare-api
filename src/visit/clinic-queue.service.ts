@@ -1,3 +1,4 @@
+import { assertClinicCapacity } from './clinic-capacity';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, Repository } from 'typeorm';
@@ -549,11 +550,13 @@ export class ClinicQueueService {
           );
         }
         await this.assertDoctorAssignment(actor.id, visit.currentDepartmentId, manager);
-        const target = await manager
-          .getRepository(Department)
-          .findOne({ where: { code: dto.targetDepartmentCode, isActive: true } });
+        const target = await manager.getRepository(Department).findOne({
+          where: { code: dto.targetDepartmentCode },
+          lock: { mode: 'pessimistic_write' },
+        });
         if (!target)
           throw new NotFoundException(`Target clinic ${dto.targetDepartmentCode} not found`);
+        const capacity = await assertClinicCapacity(manager, target, businessDate, id);
         const sequence = await this.queue.nextSequence(
           manager,
           QueueTicketKind.CLINIC,
@@ -580,7 +583,8 @@ export class ClinicQueueService {
             idempotencyKey,
             operation,
             requestFingerprint: fingerprint,
-            queuedAt: new Date(),
+            createdAt: capacity.admittedAt,
+            queuedAt: capacity.admittedAt,
             expiresAt,
           }),
         );

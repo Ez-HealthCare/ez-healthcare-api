@@ -1,3 +1,5 @@
+import { isPatientProfileComplete } from '../common/dto/response.dto';
+import { captureClinicalSnapshot } from './clinical-snapshot';
 import { refreshReceptionEtaHistory } from './reception-eta-history';
 import { createHash } from 'crypto';
 import {
@@ -296,42 +298,6 @@ export class QueueTicketService {
     throw lastError;
   }
 
-  async runAppointmentCheckIn<T>(
-    idempotencyKey: string,
-    actor: Actor,
-    appointmentId: string,
-    action: (manager: EntityManager) => Promise<T>,
-  ): Promise<T | ReturnType<QueueTicketService['ticketResponse']>> {
-    const operation = QueueTicketOperation.HALL_APPOINTMENT_CHECK_IN;
-    return this.runIdempotent(
-      idempotencyKey,
-      {
-        actor,
-        operation,
-        fingerprint: this.fingerprint({ actorId: actor.id, appointmentId, operation }),
-      },
-      action,
-    );
-  }
-
-  async replayAppointmentCheckIn(
-    idempotencyKey: string,
-    actor: Actor,
-    appointmentId: string,
-    manager: EntityManager,
-  ) {
-    const operation = QueueTicketOperation.HALL_APPOINTMENT_CHECK_IN;
-    return this.replay(
-      idempotencyKey,
-      {
-        actor,
-        operation,
-        fingerprint: this.fingerprint({ actorId: actor.id, appointmentId, operation }),
-      },
-      manager,
-    );
-  }
-
   async issueReceptionHallTicket(
     manager: EntityManager,
     input: ReceptionHallTicketInput,
@@ -366,6 +332,7 @@ export class QueueTicketService {
     const visit = await visitRepo.save(
       visitRepo.create({
         patientId: input.patientId,
+        clinicalSnapshot: captureClinicalSnapshot(patient),
         hallTicketNumber: displayNumber,
         status: VisitStatus.HALL_WAITING,
         receptionistId: input.actor.id,
@@ -425,6 +392,11 @@ export class QueueTicketService {
       if (replayAfterLock) return replayAfterLock;
       const patient = await manager.getRepository(User).findOne({ where: { id: actor.id } });
       if (!patient) throw new NotFoundException('Patient not found.');
+      if (!isPatientProfileComplete(patient))
+        throw clinicalConflict(
+          'INTAKE_INCOMPLETE',
+          'Vui lòng hoàn thiện hồ sơ cá nhân trước khi lấy số tiếp nhận.',
+        );
       const existing = await manager
         .getRepository(QueueTicket)
         .createQueryBuilder('ticket')
@@ -458,6 +430,7 @@ export class QueueTicketService {
       const visit = await visitRepo.save(
         visitRepo.create({
           patientId: actor.id,
+          clinicalSnapshot: captureClinicalSnapshot(patient),
           hallTicketNumber: displayNumber,
           status: VisitStatus.HALL_WAITING,
           isPriority: !!priorityReason,

@@ -36,8 +36,8 @@ export const OTP_DEFAULT_FROM = 'no-reply@ezhealthcare.test';
 export const REFRESH_TOKEN_BYTES = 32;
 export const REFRESH_TOKEN_PATTERN =
   /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.[\w-]{43}$/;
-export const SESSION_LIFETIME_MS = 8 * 60 * 60_000;
-export const REMEMBERED_SESSION_LIFETIME_MS = 30 * 24 * 60 * 60_000;
+export const SESSION_LIFETIME_MS = 5 * 60 * 60_000;
+export const REMEMBERED_SESSION_LIFETIME_MS = 7 * 24 * 60 * 60_000;
 export const AUTH_RATE_LIMIT_WINDOW_MS = 60_000;
 export const AUTH_RATE_LIMIT_MAX_REQUESTS = 60;
 export const AUTH_RATE_LIMIT_MAX_IPS = 10_000;

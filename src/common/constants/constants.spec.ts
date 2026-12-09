@@ -38,6 +38,7 @@ function clinicalService(redFlag = false) {
       save: async (value: any) => ({ id: 'order-1', ...value }),
     } as any,
     {
+      find: async () => savedSteps,
       delete: async () => undefined,
       create: (value: any) => value,
       save: async (value: any) => {

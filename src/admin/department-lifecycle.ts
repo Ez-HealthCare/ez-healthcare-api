@@ -1,20 +1,13 @@
+import { vietnameseDepartmentName } from '../department/department-labels';
+import { getBusinessTime } from '../visit/business-time';
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { EntityManager, Repository } from 'typeorm';
 import { Department } from '../department/entities/department.entity';
 import { AuditService } from '../common/audit.service';
 
 export function currentBusinessShift(now = new Date()) {
-  const local = new Date(now.getTime() + 7 * 3600000);
-  const minute = local.getUTCHours() * 60 + local.getUTCMinutes();
-  return {
-    date: local.toISOString().slice(0, 10),
-    current:
-      minute >= 420 && minute < 690
-        ? 'MORNING'
-        : minute >= 780 && minute < 1020
-          ? 'AFTERNOON'
-          : null,
-  };
+  const { businessDate, shiftType } = getBusinessTime(now);
+  return { date: businessDate, current: shiftType };
 }
 
 export async function departmentClosureCheck(
@@ -91,7 +84,11 @@ export async function changeDepartment(
         throw new ConflictException({ message: check.blockers.join(' '), closureCheck: check });
     }
     const wasActive = room.isActive;
-    Object.assign(room, updates);
+    Object.assign(
+      room,
+      updates,
+      updates.name !== undefined ? { name: vietnameseDepartmentName(updates.name.trim()) } : {},
+    );
     if (archive) {
       room.isActive = false;
       room.archivedAt = new Date();

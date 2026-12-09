@@ -22,7 +22,6 @@ export class SymptomDeclarationDto {
   @IsOptional() @IsBoolean() noCurrentSymptoms?: boolean;
   @IsOptional() @IsBoolean() completed?: boolean;
   @IsOptional() @IsString() @MaxLength(100) symptomOnset?: string;
-  @IsOptional() @IsString() @MaxLength(100) symptomDuration?: string;
   @IsOptional() @IsString() @MaxLength(50) symptomSeverity?: string;
   @IsOptional() @IsString() @MaxLength(2000) patientNote?: string;
 }

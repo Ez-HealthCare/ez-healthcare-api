@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 import { AuditLog } from './entities/audit-log.entity';
@@ -21,6 +21,17 @@ export class AuditService {
   ) {}
 
   async log(entry: AuditLogEntry, manager?: EntityManager): Promise<AuditLog> {
+    for (const value of [entry.action, entry.targetEntityType]) {
+      if (typeof value !== 'string' || !value.trim() || value.length > 50)
+        throw new BadRequestException('Loại thao tác hoặc đối tượng audit không hợp lệ.');
+    }
+    if (entry.actorRole != null && (!entry.actorRole.trim() || entry.actorRole.length > 50))
+      throw new BadRequestException('Vai trò audit không hợp lệ.');
+    if (
+      entry.metadata != null &&
+      (typeof entry.metadata !== 'object' || Array.isArray(entry.metadata))
+    )
+      throw new BadRequestException('Metadata audit phải là đối tượng JSON.');
     const repo = manager ? manager.getRepository(AuditLog) : this.auditLogRepository;
     const auditLog = repo.create({
       action: entry.action,

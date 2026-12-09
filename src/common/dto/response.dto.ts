@@ -28,6 +28,7 @@ export interface UserPublicDto {
 
 /** Full profile with PII — only for ADMIN / RECEPTIONIST role */
 export interface UserFullDto extends UserPublicDto {
+  profileComplete?: boolean;
   isPregnant?: boolean;
   nationalId?: string;
   insuranceCardNumber?: string;
@@ -46,6 +47,7 @@ export interface MeResponseDto {
 // ─── Visit Dossier ───────────────────────────────────────────────────────────
 
 export interface VisitPatientSummaryDto {
+  isPregnant?: boolean;
   id: string;
   name: string;
   dateOfBirth?: Date;
@@ -65,7 +67,6 @@ export interface VisitDossierDto {
   status: string;
   chiefComplaint?: string;
   symptomOnset?: string;
-  symptomDuration?: string;
   symptomSeverity?: number;
   isPriority: boolean;
   priorityReason?: string;
@@ -117,7 +118,7 @@ export interface PrescriptionSummaryDto {
   icd10Code?: string;
   icd10Name?: string;
   notes?: string;
-  revisitDate?: Date;
+  revisitDate?: string;
   digitalSignature?: string;
   doctor?: UserMinimalDto;
   items?: PrescriptionItemSummaryDto[];
@@ -159,6 +160,7 @@ export function toUserFull(user: any): UserFullDto | undefined {
   if (!user) return undefined;
   return {
     ...toUserPublic(user)!,
+    profileComplete: user.role !== 'PATIENT' || isPatientProfileComplete(user),
     nationalId: user.nationalId,
     insuranceCardNumber: user.insuranceCardNumber,
     allergies: user.allergies,
@@ -170,10 +172,10 @@ export function isPatientProfileComplete(user: any): boolean {
   return Boolean(
     user?.name?.trim() &&
     user.dateOfBirth &&
-    user.gender?.trim() &&
+    ['MALE', 'FEMALE'].includes(user.gender) &&
     user.phone?.trim() &&
     user.nationalId?.trim() &&
-    user.allergies != null,
+    Array.isArray(user.allergies),
   );
 }
 
@@ -266,7 +268,8 @@ export function toVisitDossier(
     name: patient?.name,
     dateOfBirth: patient?.dateOfBirth,
     gender: patient?.gender,
-    allergies: patient?.allergies,
+    allergies: visit.clinicalSnapshot?.allergies ?? undefined,
+    isPregnant: visit.clinicalSnapshot?.isPregnant ?? undefined,
     ...(includePatientPii
       ? {
           nationalId: patient?.nationalId,
@@ -283,7 +286,6 @@ export function toVisitDossier(
     returnReportedAt: visit.returnReportedAt,
     chiefComplaint: visit.chiefComplaint,
     symptomOnset: visit.symptomOnset,
-    symptomDuration: visit.symptomDuration,
     symptomSeverity: visit.symptomSeverity,
     isPriority: visit.isPriority,
     priorityReason: visit.priorityReason,

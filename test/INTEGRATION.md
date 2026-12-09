@@ -32,3 +32,24 @@ The aftercare checks also cover transactional conclusion/prescription/notificati
 repeated conclusion, rollback after an audit failure, owner-scoped patient history
 and prescription details, and diagnostic result ownership and terminal-state safety.
 This remains partial diagnostic coverage; it does not certify the entire lab workflow.
+
+## Pilot mapping migration and ETA evaluation
+
+The targeted migration harness is `test/pilot-mapping.integration.mjs`. It connects only to an explicit localhost Docker port and database `pilot_mapping_qa`; it refuses an initialized database. It never reads the application's DATABASE_URL. Create a fresh PostgreSQL 17 container with that database and user `pilot_qa`, temporary password `pilot_qa_only`, tmpfs storage and a localhost-only port, then:
+
+```powershell
+$env:PILOT_QA_PORT = '<the temporary Docker host port>'
+node --loader ./esm-loader.mjs test/pilot-mapping.integration.mjs
+```
+
+Eight checks cover persisted routing, legacy identifiers, replay, audit preservation, protected rollback, Admin customizations, missing rooms and the empty-schema-before-seed path. Remove only the temporary container created for this test after reviewing results.
+
+For the deterministic, database-free evaluation:
+
+```powershell
+npm run build
+node --loader ./esm-loader.mjs tools/evaluate-pilot.mjs
+node --test test/eta-observation.test.mjs
+```
+
+The complete snapshot JSON is local research output; summary, golden cases and report are selectively versioned in docs/testing/results/pilot-mapping-eta-v1. The evaluation report describes assumptions, missing forecasts and the difference between simulated snapshots and real completed visits. Do not run seed/reset on Neon to install pilot data; the authorized migration rollout already applied the versioned mapping on 2026-12-03.

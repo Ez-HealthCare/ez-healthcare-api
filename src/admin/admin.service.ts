@@ -1,9 +1,12 @@
+import { updateSystemConfig } from './system-config-lifecycle';
+import { createReceptionDeskShift, deleteReceptionDeskShift } from './reception-shift-lifecycle';
+import { deleteDoctorSchedule } from './doctor-schedule-lifecycle';
+import { vietnameseDepartmentName } from '../department/department-labels';
 import {
   changeDepartment,
   departmentClosureCheck,
   restoreDepartment,
 } from './department-lifecycle';
-import { isPastAdminShift } from './schedule-policy';
 import { updateManagedAccount } from './account-governance';
 import {
   BadRequestException,
@@ -266,17 +269,17 @@ export class AdminService {
 
   async createDepartment(dto: CreateDepartmentDto) {
     const existing = await this.departmentRepository.findOne({
-      where: { code: dto.code },
+      where: { code: dto.code.trim() },
     });
     if (existing) {
       throw new ConflictException(`Phòng khám với mã ${dto.code} đã tồn tại trong danh mục.`);
     }
 
     const dept = this.departmentRepository.create({
-      code: dto.code,
-      name: dto.name,
+      code: dto.code.trim(),
+      name: vietnameseDepartmentName(dto.name.trim()),
       roomType: dto.roomType,
-      floor: dto.floor ?? 1,
+      floor: dto.floor ?? 0,
       avgServiceTimeMin: dto.avgServiceTimeMin ?? 15,
       maxQuotaPerSlot: dto.maxQuotaPerSlot ?? 40,
       isActive: true,
@@ -330,211 +333,111 @@ export class AdminService {
   }
 
   async createSchedule(dto: CreateScheduleDto) {
-    const dept = await this.departmentRepository.findOne({
-      where: { code: dto.departmentCode },
-    });
-    if (!dept) throw new NotFoundException(`Department ${dto.departmentCode} not found.`);
+    return this.scheduleRepository.manager.transaction(async (manager) => {
+      await manager.query('SELECT pg_advisory_xact_lock(179222,1)');
+      const departmentRepository = manager.getRepository(Department);
+      const userRepository = manager.getRepository(User);
+      const scheduleRepository = manager.getRepository(DoctorSchedule);
+      const dept = await departmentRepository.findOne({
+        where: { code: dto.departmentCode },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!dept) throw new NotFoundException(`Department ${dto.departmentCode} not found.`);
 
-    if (!dept.isActive || dept.archivedAt)
-      throw new ConflictException('Không thể phân ca cho phòng tạm dừng hoặc đã lưu trữ.');
-    if (dept.roomType !== RoomType.CONSULTATION) {
-      throw new BadRequestException(
-        'Bác sĩ chỉ có thể được xếp lịch vào Phòng Khám bệnh (CONSULTATION).',
-      );
-    }
+      if (!dept.isActive || dept.archivedAt)
+        throw new ConflictException('Không thể phân ca cho phòng tạm dừng hoặc đã lưu trữ.');
+      if (dept.roomType !== RoomType.CONSULTATION) {
+        throw new BadRequestException(
+          'Bác sĩ chỉ có thể được xếp lịch vào Phòng Khám bệnh (CONSULTATION).',
+        );
+      }
 
-    const doctor = await this.userRepository.findOne({
-      where: { id: dto.doctorId, role: Role.DOCTOR },
-    });
-    if (!doctor)
-      throw new NotFoundException(
-        `Doctor with ID ${dto.doctorId} not found or role is not DOCTOR.`,
-      );
+      const doctor = await userRepository.findOne({
+        where: { id: dto.doctorId, role: Role.DOCTOR, isActive: true },
+      });
+      if (!doctor)
+        throw new NotFoundException(
+          `Doctor with ID ${dto.doctorId} not found or role is not DOCTOR.`,
+        );
 
-    const collision = await this.scheduleRepository.findOne({
-      where: {
+      const collision = await scheduleRepository.findOne({
+        where: {
+          doctorId: dto.doctorId,
+          shiftDate: new Date(dto.shiftDate),
+          shiftType: dto.shiftType,
+        },
+      });
+
+      if (collision) {
+        throw new ConflictException(
+          `Schedule collision: Doctor already assigned to clinic during the ${dto.shiftType} shift on this date.`,
+        );
+      }
+
+      const roomCollision = await scheduleRepository.findOne({
+        where: {
+          departmentId: dept.id,
+          shiftDate: new Date(dto.shiftDate),
+          shiftType: dto.shiftType,
+        },
+      });
+      if (roomCollision)
+        throw new ConflictException('Room already has a doctor assigned for this date and shift.');
+
+      const schedule = scheduleRepository.create({
         doctorId: dto.doctorId,
-        shiftDate: new Date(dto.shiftDate),
-        shiftType: dto.shiftType,
-      },
-    });
-
-    if (collision) {
-      throw new ConflictException(
-        `Schedule collision: Doctor already assigned to clinic during the ${dto.shiftType} shift on this date.`,
-      );
-    }
-
-    const roomCollision = await this.scheduleRepository.findOne({
-      where: {
         departmentId: dept.id,
         shiftDate: new Date(dto.shiftDate),
         shiftType: dto.shiftType,
-      },
-    });
-    if (roomCollision)
-      throw new ConflictException('Room already has a doctor assigned for this date and shift.');
+        maxQuota: dto.maxQuota ?? dept.maxQuotaPerSlot,
+        slotDurationMin: dto.slotDurationMin ?? dept.avgServiceTimeMin,
+      });
 
-    const schedule = this.scheduleRepository.create({
-      doctorId: dto.doctorId,
-      departmentId: dept.id,
-      shiftDate: new Date(dto.shiftDate),
-      shiftType: dto.shiftType,
-      maxQuota: dto.maxQuota || 40,
-    });
-
-    try {
-      return await this.scheduleRepository.save(schedule);
-    } catch (error) {
-      if (
-        error instanceof QueryFailedError &&
-        (error.driverError as { code?: string }).code === '23505'
-      ) {
-        throw new ConflictException(
-          'Doctor or room has already been assigned for this date and shift.',
-        );
+      try {
+        return await scheduleRepository.save(schedule);
+      } catch (error) {
+        if (
+          error instanceof QueryFailedError &&
+          (error.driverError as { code?: string }).code === '23505'
+        ) {
+          throw new ConflictException(
+            'Doctor or room has already been assigned for this date and shift.',
+          );
+        }
+        throw error;
       }
-      throw error;
-    }
+    });
   }
 
   async deleteSchedule(id: string, actor: Actor) {
-    const schedule = await this.scheduleRepository.findOne({
-      where: { id },
-      relations: { department: true },
-    });
-    if (!schedule) throw new NotFoundException(`Không tìm thấy lịch trực với ID ${id}`);
-
-    if (isPastAdminShift(schedule.shiftDate, schedule.shiftType)) {
-      throw new ConflictException('Không thể hủy phân công ca đã kết thúc.');
-    }
-    await this.scheduleRepository.delete(id);
-
-    await this.audit.log({
-      action: 'DELETE_SCHEDULE',
-      actorId: actor.id,
-      actorRole: actor.role,
-      targetEntityType: 'DoctorSchedule',
-      targetEntityId: id,
-      metadata: {
-        doctorId: schedule.doctorId,
-        departmentCode: schedule.department?.code,
-        shiftDate: schedule.shiftDate,
-        shiftType: schedule.shiftType,
-      },
-    });
-
-    return { message: 'Đã hủy phân công ca trực.', id };
+    return deleteDoctorSchedule(this.scheduleRepository, this.audit, id, actor);
   }
 
   // ---------------------------------------------------------
   // RECEPTION DESK SHIFTS
   // ---------------------------------------------------------
 
-  async listReceptionShifts(businessDate?: string) {
+  async listReceptionShifts(shiftDate?: string) {
     const qb = this.receptionShiftRepository
       .createQueryBuilder('shift')
       .innerJoinAndSelect('shift.receptionist', 'receptionist');
 
-    if (businessDate) {
-      qb.andWhere('shift.businessDate = :businessDate', { businessDate });
+    if (shiftDate) {
+      qb.andWhere('shift.shiftDate = :shiftDate', { shiftDate });
     }
 
-    qb.orderBy('shift.businessDate', 'DESC');
+    qb.orderBy('shift.shiftDate', 'DESC');
     qb.addOrderBy('shift.deskCode', 'ASC');
 
     return await qb.getMany();
   }
 
   async createReceptionShift(dto: CreateReceptionShiftDto, actor: Actor) {
-    const staff = await this.userRepository.findOne({
-      where: { id: dto.receptionistId, role: Role.RECEPTIONIST },
-    });
-    if (!staff) {
-      throw new NotFoundException(
-        `Nhân viên lễ tân với ID ${dto.receptionistId} không tồn tại hoặc không có role RECEPTIONIST.`,
-      );
-    }
-
-    const deskCollision = await this.receptionShiftRepository.findOne({
-      where: {
-        businessDate: dto.businessDate,
-        shiftType: dto.shiftType,
-        deskCode: dto.deskCode,
-      },
-    });
-    if (deskCollision) {
-      throw new ConflictException(
-        `Quầy ${dto.deskCode} đã được phân công cho nhân viên khác trong ca ${dto.shiftType} ngày ${dto.businessDate}.`,
-      );
-    }
-
-    const staffCollision = await this.receptionShiftRepository.findOne({
-      where: {
-        businessDate: dto.businessDate,
-        shiftType: dto.shiftType,
-        receptionistId: dto.receptionistId,
-      },
-    });
-    if (staffCollision) {
-      throw new ConflictException(
-        `Lễ tân ${staff.name} đã có lịch trực tại quầy ${staffCollision.deskCode} trong ca này.`,
-      );
-    }
-
-    const shift = this.receptionShiftRepository.create({
-      businessDate: dto.businessDate,
-      shiftType: dto.shiftType,
-      deskCode: dto.deskCode,
-      receptionistId: dto.receptionistId,
-      acceptingCalls: dto.acceptingCalls !== undefined ? dto.acceptingCalls : true,
-    });
-
-    const saved = await this.receptionShiftRepository.save(shift);
-
-    await this.audit.log({
-      action: 'CREATE_RECEPTION_SHIFT',
-      actorId: actor.id,
-      actorRole: actor.role,
-      targetEntityType: 'ReceptionDeskShift',
-      targetEntityId: saved.id,
-      metadata: {
-        deskCode: saved.deskCode,
-        shiftType: saved.shiftType,
-        businessDate: saved.businessDate,
-        receptionistName: staff.name,
-      },
-    });
-
-    return saved;
+    return createReceptionDeskShift(this.receptionShiftRepository, this.audit, dto, actor);
   }
 
   async deleteReceptionShift(id: string, actor: Actor) {
-    const shift = await this.receptionShiftRepository.findOne({
-      where: { id },
-      relations: { receptionist: true },
-    });
-    if (!shift) throw new NotFoundException(`Không tìm thấy ca trực quầy với ID ${id}`);
-
-    if (isPastAdminShift(shift.businessDate, shift.shiftType)) {
-      throw new ConflictException('Không thể hủy phân công ca đã kết thúc.');
-    }
-    await this.receptionShiftRepository.delete(id);
-
-    await this.audit.log({
-      action: 'DELETE_RECEPTION_SHIFT',
-      actorId: actor.id,
-      actorRole: actor.role,
-      targetEntityType: 'ReceptionDeskShift',
-      targetEntityId: id,
-      metadata: {
-        deskCode: shift.deskCode,
-        businessDate: shift.businessDate,
-        shiftType: shift.shiftType,
-      },
-    });
-
-    return { message: 'Đã hủy phân công ca trực quầy.', id };
+    return deleteReceptionDeskShift(this.receptionShiftRepository, this.audit, id, actor);
   }
 
   // ---------------------------------------------------------
@@ -589,42 +492,9 @@ export class AdminService {
   }
 
   async updateConfig(key: string, dto: UpdateSystemConfigDto, actor: Actor) {
-    const config = await this.configRepository.findOne({ where: { configKey: key } });
-    if (!config) throw new NotFoundException(`Cấu hình hệ thống với khóa ${key} không tồn tại.`);
-
-    // If queue priority config, validate that string is valid JSON with positive numbers
-    if (key === 'BR-QUEUE-PRIORITY') {
-      try {
-        const parsed = JSON.parse(dto.configValue);
-        if (typeof parsed !== 'object' || parsed === null) {
-          throw new BadRequestException(
-            'Giá trị cấu hình BR-QUEUE-PRIORITY phải là đối tượng JSON hợp lệ.',
-          );
-        }
-      } catch (err: any) {
-        throw new BadRequestException(`Cấu hình JSON không hợp lệ: ${err.message}`);
-      }
-    }
-
-    config.configValue = dto.configValue;
-    if (dto.description !== undefined) config.description = dto.description;
-    config.version = (config.version || 1) + 1;
-
-    const saved = await this.configRepository.save(config);
-
-    await this.audit.log({
-      action: 'UPDATE_SYSTEM_CONFIG',
-      actorId: actor.id,
-      actorRole: actor.role,
-      targetEntityType: 'SystemConfig',
-      targetEntityId: config.id,
-      metadata: {
-        configKey: key,
-        version: config.version,
-      },
-    });
-
-    return saved;
+    return this.configRepository.manager.transaction((manager) =>
+      updateSystemConfig(manager, key, dto, actor, this.audit),
+    );
   }
 
   // ---------------------------------------------------------
@@ -661,7 +531,7 @@ export class AdminService {
       targetDepartmentId: dto.targetDepartmentId,
       isRedFlag: dto.isRedFlag || false,
       contraindicationTags: dto.contraindicationTags || [],
-      priorityWeight: dto.priorityWeight || 1,
+      priorityWeight: dto.priorityWeight ?? 1,
     });
 
     const saved = await this.triageRuleRepository.save(rule);
@@ -995,18 +865,10 @@ export class AdminService {
     const vitals = await qb.getMany();
     const total = vitals.length;
 
-    let low = 0;
-    let medium = 0;
-    let high = 0;
     let redFlagCount = 0;
     const redFlagReasons: Record<string, number> = {};
 
     for (const v of vitals) {
-      const risk = (v.news2Risk || 'LOW').toUpperCase();
-      if (risk === 'HIGH') high++;
-      else if (risk === 'MEDIUM') medium++;
-      else low++;
-
       if (v.isRedFlag) {
         redFlagCount++;
         const reason = v.redFlagReason?.trim() || 'STAT Cấp cứu';
@@ -1016,17 +878,6 @@ export class AdminService {
 
     return {
       totalVitals: total,
-      riskTiers: {
-        low: { count: low, percentage: total > 0 ? Number(((low / total) * 100).toFixed(1)) : 0 },
-        medium: {
-          count: medium,
-          percentage: total > 0 ? Number(((medium / total) * 100).toFixed(1)) : 0,
-        },
-        high: {
-          count: high,
-          percentage: total > 0 ? Number(((high / total) * 100).toFixed(1)) : 0,
-        },
-      },
       redFlags: {
         count: redFlagCount,
         percentage: total > 0 ? Number(((redFlagCount / total) * 100).toFixed(1)) : 0,
@@ -1071,8 +922,6 @@ export class AdminService {
       'Khoa Tiếp Nhận Ban Đầu',
       'Khoa Khám Hiện Tại',
       'Trạng Thái',
-      'Điểm NEWS2',
-      'Phân Tầng Nguy Cơ',
       'Cờ Cấp Cứu STAT',
       'Lý Do Cấp Cứu',
       'Triệu Chứng Chính',
@@ -1089,8 +938,6 @@ export class AdminService {
       v.initialDepartment ? `${v.initialDepartment.code} - ${v.initialDepartment.name}` : '',
       v.currentDepartment ? `${v.currentDepartment.code} - ${v.currentDepartment.name}` : '',
       v.status,
-      v.vital?.news2Score ?? '',
-      v.vital?.news2Risk ?? '',
       v.vital?.isRedFlag ? 'CÓ (STAT)' : 'Không',
       v.vital?.redFlagReason || '',
       v.chiefComplaint || '',

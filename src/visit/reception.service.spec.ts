@@ -1,6 +1,7 @@
+import { recommendVisitSymptoms } from './keyword-review';
 import { QueueTicketStatus } from './enums/queue-ticket.enum';
 import 'reflect-metadata';
-import { jest } from '@jest/globals';
+import { jest, beforeEach, afterEach } from '@jest/globals';
 import { DoctorSchedule } from '../department/entities/doctor-schedule.entity';
 import { User } from '../database/entities/user.entity';
 import { Department } from '../department/entities/department.entity';
@@ -16,6 +17,12 @@ import { VisitStatus } from './enums/visit-status.enum';
 import { ReceptionService } from './reception.service';
 import { QueueTicketService } from './queue-ticket.service';
 import { VisitController } from './visit.controller';
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  jest.setSystemTime(new Date('2026-10-28T02:00:00Z'));
+});
+afterEach(() => jest.useRealTimers());
 
 const normal = {
   chiefComplaint: 'Headache',
@@ -65,7 +72,10 @@ function setup(departmentCode = 'NO') {
       if (entity === QueueTicket) return ticketRepo;
       if (entity === User) return { save, findOne: async () => patient };
       if (entity === DoctorSchedule)
-        return { findOne: async () => ({ doctorId: 'doctor' }), find: async () => [] };
+        return {
+          findOne: async () => ({ doctorId: 'doctor', maxQuota: 50 }),
+          find: async () => [],
+        };
       if (entity === Department)
         return {
           findOne: async ({ where }: any) =>
@@ -172,11 +182,7 @@ it('N02, N03, N05: blocks assignment until intake, then issues a clinic ticket',
   expect(visit.triageNurseId).toBe(actor.id);
 });
 
-it.each([
-  { spo2: 85 },
-  { bloodPressureSystolic: 80 },
-  { respiratoryRate: 25, heartRate: 135, temperature: 39.5 },
-])(
+it.each([{ spo2: 85 }, { bloodPressureSystolic: 80 }])(
   'N04: dispatches critical intake to P.001 and blocks ordinary assignment: %j',
   async (vitals) => {
     const { service, visit } = setup();
@@ -231,7 +237,7 @@ it.each([
     spo2: 97,
     respiratoryRate: 18,
   },
-])('N07: F.A.S.T dispatches to STAT P.001 even with low NEWS2: %j', async (vitals) => {
+])('N07: F.A.S.T dispatches to STAT P.001 independently of a score: %j', async (vitals) => {
   const { service, visit } = setup();
   const redFlagReason = 'Cờ đỏ F.A.S.T: Nghi ngờ đột quỵ não cấp (giờ vàng)';
   const result = await service.recordIntake(
@@ -239,7 +245,7 @@ it.each([
     { ...vitals, isRedFlag: true, redFlagReason },
     actor,
   );
-  expect(result.vital.news2Score).toBeLessThan(7);
+  expect(result.vital).not.toHaveProperty('news2Score');
   expect(result.vital.isRedFlag).toBe(true);
   expect(result.vital.redFlagReason).toBe(redFlagReason);
   expect(result.status).toBe(VisitStatus.EMERGENCY_DISPATCHED);
@@ -384,3 +390,79 @@ it('excludes yesterday even if its arrival was refreshed today and blocks reopen
     service.assignClinic(visit.id, { departmentCode: 'NO', overrideReason: 'Demo' }, actor, 'old'),
   ).rejects.toMatchObject({ response: { code: 'VISIT_DAY_CLOSED' } });
 });
+
+it('blocks unreviewed or stale keyword assignment before issuing a ticket; preserves notes on intake', async () => {
+  const { service, visit, save } = setup();
+  await service.recordIntake(
+    visit.id,
+    {
+      ...normal,
+      chiefComplaint: 'Ho nhiều',
+      noCurrentSymptoms: false,
+      freeTextSymptomsVerified: true,
+      patientNote: 'Ho có đòm',
+    },
+    actor,
+  );
+  expect(visit.nurseDeclaration).toMatchObject({
+    symptomCodes: [],
+    freeTextSymptomsVerified: true,
+    patientNote: 'Ho có đòm',
+  });
+  expect((await service.getTriageQueue())[0].intakeCompleted).toBe(true);
+  const original = JSON.stringify(visit.nurseDeclaration);
+  const snapshot = recommendVisitSymptoms(visit, []);
+  const count = save.mock.calls.length;
+  await expect(
+    service.assignClinic(
+      visit.id,
+      { departmentCode: 'NO', overrideReason: 'Đối chiếu trực tiếp' },
+      actor,
+      'review-missing',
+    ),
+  ).rejects.toThrow(/tích xác nhận/);
+  await expect(
+    service.assignClinic(
+      visit.id,
+      {
+        departmentCode: 'NO',
+        overrideReason: 'Đối chiếu trực tiếp',
+        keywordReviewConfirmed: true,
+        keywordReviewToken: 'old',
+      },
+      actor,
+      'review-stale',
+    ),
+  ).rejects.toThrow(/đã thay đổi/);
+  expect(save.mock.calls.length).toBe(count);
+  expect(visit.status).toBe(VisitStatus.TRIAGE_PENDING);
+  await service.assignClinic(
+    visit.id,
+    {
+      departmentCode: 'NO',
+      overrideReason: 'Đối chiếu trực tiếp',
+      keywordReviewConfirmed: true,
+      keywordReviewToken: snapshot.keywordReview.token,
+    },
+    actor,
+    'review-ok',
+  );
+  expect(visit.status).toBe(VisitStatus.CLINIC_WAITING);
+  expect(JSON.stringify(visit.nurseDeclaration)).toBe(original);
+});
+
+it.each([
+  [{ respiratoryRate: 25, heartRate: 135, temperature: 38.5 }, false],
+  [{ spo2: 85 }, true],
+  [{ bloodPressureSystolic: 80 }, true],
+])(
+  'intake uses retained direct red flags, not an aggregate score: %j',
+  async (changes, expected) => {
+    const { service, visit } = setup();
+    const result = await service.recordIntake(visit.id, { ...normal, ...changes }, actor);
+    expect(result.vital.isRedFlag).toBe(expected);
+    expect(result.vital).not.toHaveProperty('news2Score');
+    expect(result.vital).not.toHaveProperty('news2Risk');
+    if (expected) expect(result.status).toBe(VisitStatus.EMERGENCY_DISPATCHED);
+  },
+);

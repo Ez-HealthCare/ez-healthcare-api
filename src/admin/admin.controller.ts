@@ -1,3 +1,4 @@
+import { ReceptionShiftQueryDto } from './dto/reception-shift-query.dto';
 import {
   Body,
   DefaultValuePipe,
@@ -201,10 +202,14 @@ export class AdminController {
 
   @Get('reception-shifts')
   @ApiOperation({ summary: 'Admin: list reception desk assignments' })
-  @ApiQuery({ name: 'businessDate', required: false, description: 'YYYY-MM-DD' })
+  @ApiQuery({
+    name: 'shiftDate',
+    required: false,
+    description: 'Ngày phân ca tại viện, YYYY-MM-DD',
+  })
   @ApiResponse({ status: 200, description: 'List of reception shifts' })
-  async listReceptionShifts(@Query('businessDate') businessDate?: string) {
-    return this.adminService.listReceptionShifts(businessDate);
+  async listReceptionShifts(@Query() query: ReceptionShiftQueryDto) {
+    return this.adminService.listReceptionShifts(query.shiftDate);
   }
 
   @Post('reception-shifts')
@@ -322,7 +327,7 @@ export class AdminController {
   }
 
   @Get('reports/triage-risk')
-  @ApiOperation({ summary: 'Admin: NEWS2 risk breakdown and emergency red-flag prevalence' })
+  @ApiOperation({ summary: 'Admin: recorded emergency red-flag prevalence' })
   @ApiResponse({ status: 200, description: 'Triage vital risk distributions' })
   async getTriageRiskReport(@Query() query: AdminReportsQueryDto) {
     return this.adminService.getTriageRiskReport(query);

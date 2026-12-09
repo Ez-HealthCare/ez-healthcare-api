@@ -1,5 +1,6 @@
+import type { VisitClinicalSnapshot } from '../clinical-snapshot';
 import type { SymptomDeclaration } from '../symptom-workflow';
-import { Column, Entity, Index, JoinColumn, ManyToOne, OneToMany, OneToOne } from 'typeorm';
+import { Check, Column, Entity, Index, JoinColumn, ManyToOne, OneToMany, OneToOne } from 'typeorm';
 import { BaseEntity } from '../../database/entities/base.entity';
 import { User } from '../../database/entities/user.entity';
 import { Department } from '../../department/entities/department.entity';
@@ -7,12 +8,18 @@ import { VisitStatus } from '../enums/visit-status.enum';
 import type { VisitVital } from './visit-vital.entity';
 import type { VisitOrder } from './visit-order.entity';
 import type { VisitStep } from './visit-step.entity';
-import type { ReceptionRequest } from '../../reception-request/entities/reception-request.entity';
 
 @Entity('visits')
+@Check(
+  'ck_visits_clinical_snapshot',
+  `clinical_snapshot IS NULL OR (jsonb_typeof(clinical_snapshot)='object' AND clinical_snapshot ?& ARRAY['version','capturedAt','source','allergies','isPregnant'] AND clinical_snapshot->>'version'='1' AND clinical_snapshot->>'source' IN ('PATIENT_PROFILE','NURSE_REVIEW') AND jsonb_typeof(clinical_snapshot->'capturedAt')='string' AND length(clinical_snapshot->>'capturedAt')>0 AND jsonb_typeof(clinical_snapshot->'allergies') IN ('array','null') AND jsonb_typeof(clinical_snapshot->'isPregnant') IN ('boolean','null'))`,
+)
 export class Visit extends BaseEntity {
   @Column({ name: 'patient_id', type: 'uuid' })
   patientId: string;
+
+  @Column({ name: 'clinical_snapshot', type: 'jsonb', nullable: true })
+  clinicalSnapshot?: VisitClinicalSnapshot | null;
 
   @ManyToOne(() => User)
   @JoinColumn({ name: 'patient_id' })
@@ -34,6 +41,13 @@ export class Visit extends BaseEntity {
 
   @Column({ name: 'triage_nurse_id', type: 'uuid', nullable: true })
   triageNurseId?: string;
+
+  @ManyToOne(() => User, { nullable: true, onDelete: 'NO ACTION' })
+  @JoinColumn({
+    name: 'triage_nurse_id',
+    foreignKeyConstraintName: 'visits_triage_nurse_id_fkey',
+  })
+  triageNurse?: User;
 
   @Column({ name: 'receptionist_id', type: 'uuid', nullable: true })
   receptionistId?: string;
@@ -78,18 +92,17 @@ export class Visit extends BaseEntity {
   priorityReason?: string;
 
   @Column({ type: 'text', nullable: true })
+  // Confirmed intake summary; declaration drafts are stored separately.
   chiefComplaint?: string;
 
   @Column({ type: 'varchar', length: 100, nullable: true })
   symptomOnset?: string;
 
-  @Column({ type: 'varchar', length: 100, nullable: true })
-  symptomDuration?: string;
-
   @Column({ type: 'varchar', length: 50, nullable: true })
   symptomSeverity?: string;
 
   @Column({ type: 'boolean', default: false })
+  // Administrative identity verification, not symptom or OTP verification.
   isVerified: boolean;
 
   @Column({ name: 'return_reported_at', type: 'timestamptz', nullable: true })
@@ -105,6 +118,7 @@ export class Visit extends BaseEntity {
   triageStartedAt?: Date | null;
 
   @Column({ name: 'clinic_arrived_at', type: 'timestamptz', nullable: true })
+  // Current clinic cycle; reset when the patient is queued for another cycle.
   clinicArrivedAt?: Date | null;
 
   @Column({ name: 'clinic_started_at', type: 'timestamptz', nullable: true })
@@ -118,7 +132,4 @@ export class Visit extends BaseEntity {
 
   @OneToMany('VisitStep', (step: any) => step.visit)
   steps: VisitStep[];
-
-  @OneToOne('ReceptionRequest', (request: any) => request.visit)
-  receptionRequest?: ReceptionRequest;
 }

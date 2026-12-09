@@ -1,13 +1,13 @@
 import {
   ConflictException,
-  BadRequestException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Role } from '../user/enums/role.enum';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Not, Repository } from 'typeorm';
+import { EntityManager, Not, Repository } from 'typeorm';
+import { Role } from '../user/enums/role.enum';
+import { User } from '../database/entities/user.entity';
 import { ParaclinicalResult } from './entities/paraclinical-result.entity';
 import { VisitStep } from '../visit/entities/visit-step.entity';
 import { Visit } from '../visit/entities/visit.entity';
@@ -15,21 +15,29 @@ import { Department } from '../department/entities/department.entity';
 import { StepStatus } from '../visit/enums/step-status.enum';
 import { VisitStatus } from '../visit/enums/visit-status.enum';
 import { SubmitResultDto } from './dto/submit-result.dto';
+import { NotificationService } from '../notification/notification.service';
+import { AuditService } from '../common/audit.service';
+import { normalizeLabResult, sameLabResult } from './lab-result-validation';
+
+const OPEN_STEPS = [StepStatus.PENDING, StepStatus.WAITING, StepStatus.IN_PROGRESS];
 
 @Injectable()
 export class ParaclinicalService {
   constructor(
     @InjectRepository(ParaclinicalResult)
     private readonly resultRepository: Repository<ParaclinicalResult>,
-    @InjectRepository(VisitStep)
-    private readonly stepRepository: Repository<VisitStep>,
-    @InjectRepository(Visit)
-    private readonly visitRepository: Repository<Visit>,
-    @InjectRepository(Department)
-    private readonly departmentRepository: Repository<Department>,
+    @InjectRepository(VisitStep) private readonly stepRepository: Repository<VisitStep>,
+    @InjectRepository(Visit) private readonly visitRepository: Repository<Visit>,
+    @InjectRepository(Department) private readonly departmentRepository: Repository<Department>,
+    private readonly notifications: NotificationService,
+    private readonly audit: AuditService,
   ) {}
 
-  async getWorklist(departmentCode?: string, completed = false) {
+  async getWorklist(
+    departmentCode?: string,
+    completed = false,
+    caller?: { id: string; role: Role },
+  ) {
     const query = this.stepRepository
       .createQueryBuilder('step')
       .leftJoinAndSelect('step.visit', 'visit')
@@ -37,162 +45,304 @@ export class ParaclinicalService {
       .leftJoinAndSelect('step.department', 'dept')
       .leftJoinAndSelect('step.prerequisiteStep', 'prerequisite')
       .leftJoinAndSelect('step.order', 'clinical_order')
+      .leftJoinAndSelect('step.startedBy', 'technician')
       .where('step.isReExam = false')
+      .andWhere('dept."roomType" = :roomType', { roomType: 'LABORATORY' })
       .andWhere('step.status IN (:...statuses)', {
-        statuses: completed
-          ? [StepStatus.COMPLETED]
-          : [StepStatus.WAITING, StepStatus.IN_PROGRESS, StepStatus.PENDING],
+        statuses: completed ? [StepStatus.COMPLETED] : OPEN_STEPS,
       });
-
     if (!completed)
       query.andWhere('visit.status = :activeStatus', {
         activeStatus: VisitStatus.PARACLINICAL_PENDING,
       });
-    if (completed) query.take(200);
-    if (departmentCode) {
-      query.andWhere('dept.code = :departmentCode', { departmentCode });
-    }
-
+    else query.take(200);
+    if (departmentCode) query.andWhere('dept.code = :departmentCode', { departmentCode });
     const steps = await query
       .orderBy(completed ? 'step.updated_at' : 'step.created_at', completed ? 'DESC' : 'ASC')
       .getMany();
+    return steps.map((step) => {
+      const ready =
+        !step.prerequisiteStepId ||
+        (step.prerequisiteStep?.visitId === step.visitId &&
+          step.prerequisiteStep?.status === StepStatus.COMPLETED);
+      const operating = step.department?.isActive && !step.department.archivedAt;
+      const lab = caller?.role === Role.LAB_TECHNICIAN;
+      return {
+        stepId: step.id,
+        createdAt: step.createdAt,
+        updatedAt: step.updatedAt,
+        prerequisiteStepId: step.prerequisiteStepId,
+        prerequisiteStatus: step.prerequisiteStep?.status ?? null,
+        workingDiagnosis: step.order?.workingDiagnosis,
+        doctorNotes: step.order?.doctorNotes,
+        canStart: !completed && lab && ready && operating && !step.startedById,
+        canSubmitResult:
+          !completed &&
+          lab &&
+          ready &&
+          operating &&
+          step.status === StepStatus.IN_PROGRESS &&
+          step.startedById === caller?.id,
+        blockedReason: completed
+          ? null
+          : !lab
+            ? 'Tài khoản chỉ có quyền xem chỉ định.'
+            : !operating
+              ? 'Phòng xét nghiệm đang tạm dừng hoặc đã lưu trữ.'
+              : !ready
+                ? 'Cần hoàn tất bước tiên quyết trước.'
+                : step.startedById && step.startedById !== caller?.id
+                  ? 'Chỉ định đang do kỹ thuật viên khác thực hiện.'
+                  : null,
+        startedAt: step.startedAt ?? null,
+        startedBy: step.startedBy ? { id: step.startedBy.id, name: step.startedBy.name } : null,
+        sequenceOrder: step.sequenceOrder,
+        status: step.status,
+        departmentCode: step.department?.code,
+        departmentName: step.department?.name,
+        roomType: step.department?.roomType,
+        floor: step.department?.floor,
+        visitId: step.visitId,
+        hallTicketNumber: step.visit?.hallTicketNumber,
+        clinicTicketNumber: step.visit?.clinicTicketNumber,
+        patientName: step.visit?.patient?.name,
+      };
+    });
+  }
 
-    return steps.map((s) => ({
-      stepId: s.id,
-      createdAt: s.createdAt,
-      updatedAt: s.updatedAt,
-      prerequisiteStepId: s.prerequisiteStepId,
-      prerequisiteStatus: s.prerequisiteStep?.status ?? null,
-      workingDiagnosis: s.order?.workingDiagnosis,
-      doctorNotes: s.order?.doctorNotes,
-      canSubmitResult:
-        !completed &&
-        s.visit?.status === VisitStatus.PARACLINICAL_PENDING &&
-        (!s.prerequisiteStepId || s.prerequisiteStep?.status === StepStatus.COMPLETED),
-      sequenceOrder: s.sequenceOrder,
-      status: s.status,
-      departmentCode: s.department?.code,
-      departmentName: s.department?.name,
-      roomType: s.department?.roomType,
-      floor: s.department?.floor,
-      visitId: s.visitId,
-      hallTicketNumber: s.visit?.hallTicketNumber,
-      clinicTicketNumber: s.visit?.clinicTicketNumber,
-      patientName: s.visit?.patient?.name,
-      // nationalId intentionally omitted — worklist is visible to LAB_TECHNICIAN role
-      // who do not need PII to fulfill the diagnostic order
-    }));
+  private async assertTechnician(manager: EntityManager, id: string) {
+    await manager.query('SELECT pg_advisory_xact_lock(179222, 1)');
+    const user = await manager
+      .getRepository(User)
+      .createQueryBuilder('user')
+      .where('user.id = :id', { id })
+      .getOne();
+    if (!user?.isActive || user.role !== Role.LAB_TECHNICIAN)
+      throw new ForbiddenException(
+        'Chỉ kỹ thuật viên xét nghiệm đang hoạt động được thực hiện hoặc trả kết quả.',
+      );
+  }
+
+  private async lockContext(manager: EntityManager, stepId: string) {
+    const repo = manager.getRepository(VisitStep);
+    const reference = await repo.findOneBy({ id: stepId });
+    if (!reference) throw new NotFoundException('Không tìm thấy chỉ định.');
+    // Same lock order as order replacement and result submission: Visit, then Step.
+    const visit = await manager
+      .getRepository(Visit)
+      .createQueryBuilder('visit')
+      .setLock('pessimistic_write')
+      .where('visit.id = :id', { id: reference.visitId })
+      .getOne();
+    const step = await repo.findOne({
+      where: { id: stepId },
+      relations: { department: true, order: true },
+    });
+    if (!visit || !step || step.visitId !== visit.id)
+      throw new NotFoundException('Chỉ định không còn tồn tại.');
+    return { visit, step, repo };
+  }
+
+  private async assertOpen(manager: EntityManager, visit: Visit, step: VisitStep) {
+    if (
+      visit.status !== VisitStatus.PARACLINICAL_PENDING ||
+      step.isReExam ||
+      !OPEN_STEPS.includes(step.status)
+    )
+      throw new ConflictException('Lượt khám hoặc chỉ định không còn chờ thực hiện xét nghiệm.');
+    if (
+      step.department?.roomType !== 'LABORATORY' ||
+      !step.department.isActive ||
+      step.department.archivedAt
+    )
+      throw new ConflictException('Phòng xét nghiệm không còn hoạt động.');
+    if (step.prerequisiteStepId) {
+      const previous = await manager
+        .getRepository(VisitStep)
+        .findOneBy({ id: step.prerequisiteStepId });
+      if (previous?.visitId !== visit.id || previous.status !== StepStatus.COMPLETED)
+        throw new ConflictException('Cần hoàn tất bước tiên quyết trước.');
+    }
+  }
+
+  async startExecution(stepId: string, technicianId: string) {
+    return this.stepRepository.manager.transaction(async (manager) => {
+      const { visit, step, repo } = await this.lockContext(manager, stepId);
+      await this.assertTechnician(manager, technicianId);
+      await this.assertOpen(manager, visit, step);
+      if (step.startedById && step.startedById !== technicianId)
+        throw new ConflictException(
+          'Chỉ định đã được kỹ thuật viên khác bắt đầu. Vui lòng tải lại.',
+        );
+      const replayed = !!step.startedAt;
+      if (!replayed) {
+        step.startedAt = new Date();
+        step.startedById = technicianId;
+        step.status = StepStatus.IN_PROGRESS;
+        await repo.save(step);
+        await this.audit.log(
+          {
+            action: 'START_LAB_EXECUTION',
+            actorId: technicianId,
+            actorRole: Role.LAB_TECHNICIAN,
+            targetEntityType: 'VisitStep',
+            targetEntityId: step.id,
+            metadata: {
+              visitId: visit.id,
+              departmentId: step.departmentId,
+              startedAt: step.startedAt.toISOString(),
+            },
+          },
+          manager,
+        );
+        await this.notifications.create(
+          {
+            userId: visit.patientId,
+            visitId: visit.id,
+            type: 'LAB_STARTED',
+            title: 'Đang thực hiện xét nghiệm',
+            message: `Kỹ thuật viên đã bắt đầu thực hiện tại ${step.department.name}.`,
+            metadata: { stepId: step.id, departmentCode: step.department.code },
+          },
+          manager,
+        );
+      }
+      return {
+        stepId: step.id,
+        status: step.status,
+        startedAt: step.startedAt,
+        startedById: step.startedById,
+        replayed,
+      };
+    });
   }
 
   async submitResult(stepId: string, dto: SubmitResultDto, technicianId: string) {
-    if (!dto.findings?.trim() && !Object.keys(dto.quantitativeValues ?? {}).length)
-      throw new BadRequestException('Nhập chỉ số hoặc nội dung kết quả.');
-    if (dto.isPanicValue && !dto.panicAlertDetails?.trim())
-      throw new BadRequestException('Nhập chi tiết cảnh báo nguy cấp.');
-    const reference = await this.stepRepository.findOneBy({ id: stepId });
-    if (!reference) throw new NotFoundException('Paraclinical order step not found');
+    const input = normalizeLabResult(dto);
     return this.stepRepository.manager.transaction(async (manager) => {
-      const visit = await manager
-        .getRepository(Visit)
-        .createQueryBuilder('visit')
-        .setLock('pessimistic_write')
-        .where('visit.id = :id', { id: reference.visitId })
-        .getOne();
-      if (!visit || visit.status !== VisitStatus.PARACLINICAL_PENDING) {
-        throw new ConflictException(
-          'Results may only be recorded while this visit is awaiting diagnostics.',
-        );
-      }
-      const steps = manager.getRepository(VisitStep);
+      const { visit, step, repo } = await this.lockContext(manager, stepId);
+      await this.assertTechnician(manager, technicianId);
       const results = manager.getRepository(ParaclinicalResult);
-      const step = await steps.findOne({
-        where: { id: stepId },
-        relations: { department: true, visit: true },
+      const existing = await results.findOne({ where: { stepId } });
+      if (existing?.approvedAt) {
+        if (existing.technicianId !== technicianId || !sameLabResult(existing, input))
+          throw new ConflictException('Kết quả đã chốt; không thể ghi đè.');
+        return this.submissionResponse(manager, step, existing, true);
+      }
+      await this.assertOpen(manager, visit, step);
+      if (step.status !== StepStatus.IN_PROGRESS || !step.startedAt)
+        throw new ConflictException('Hãy bắt đầu thực hiện trước khi trả kết quả.');
+      if (step.startedById !== technicianId)
+        throw new ForbiddenException('Chỉ kỹ thuật viên đã bắt đầu chỉ định được trả kết quả.');
+      const result = results.create({
+        ...existing,
+        ...input,
+        stepId,
+        technicianId,
+        serviceName: step.department.name,
+        approvedAt: new Date(),
       });
-
-      if (!step) {
-        throw new NotFoundException('Paraclinical order step not found');
-      }
-      if (step.isReExam || step.status === StepStatus.COMPLETED) {
-        throw new ConflictException('This diagnostic step is not open for result entry.');
-      }
-      if (step.prerequisiteStepId) {
-        const prerequisite = await steps.findOneBy({ id: step.prerequisiteStepId });
-        if (prerequisite?.status !== StepStatus.COMPLETED) {
-          throw new ConflictException('Complete the prerequisite diagnostic step first.');
-        }
-      }
-
-      let result = await results.findOne({ where: { stepId } });
-      if (!result) {
-        result = results.create({
-          stepId,
-          technicianId,
-          serviceName: step.department?.name || 'Diagnostic Service',
-        });
-      }
-
-      result.technicianId = technicianId;
-      result.quantitativeValues = dto.quantitativeValues;
-      result.findings = dto.findings;
-      result.isPanicValue = !!dto.isPanicValue;
-      result.panicAlertDetails = dto.panicAlertDetails;
-      result.dicomImageUrls = dto.dicomImageUrls;
-      result.approvedAt = new Date();
-
-      const savedResult = await results.save(result);
-
-      // Update step status to COMPLETED
+      const saved = await results.save(result);
       step.status = StepStatus.COMPLETED;
-      await steps.save(step);
-
-      // Evaluate remaining pending paraclinical steps for this visit
-      const remainingSteps = await steps.count({
-        where: {
-          visitId: step.visitId,
-          isReExam: false,
-          status: Not(StepStatus.COMPLETED),
-        },
-      });
-
-      let autoRecallTriggered = false;
-      if (remainingSteps === 0) {
+      await repo.save(step);
+      const response = await this.submissionResponse(manager, step, saved, false);
+      if (response.remainingDiagnosticSteps === 0) {
         visit.status = VisitStatus.RE_EXAM_CALLING;
         visit.isPriority = true;
-        visit.priorityReason = 'Priority Recall: All diagnostic results completed';
+        visit.priorityReason = 'Đã đủ kết quả xét nghiệm, chờ khám lại';
         await manager.getRepository(Visit).save(visit);
-        autoRecallTriggered = true;
       }
-
-      return {
-        resultId: savedResult.id,
-        stepId: step.id,
-        stepStatus: step.status,
-        isPanicValue: savedResult.isPanicValue,
-        panicAlertDetails: savedResult.panicAlertDetails,
-        remainingDiagnosticSteps: remainingSteps,
-        autoRecallTriggered,
-        message: autoRecallTriggered
-          ? 'Diagnostic result recorded. All tests completed! Patient automatically recalled to primary clinic.'
-          : 'Diagnostic result recorded successfully.',
-      };
+      const doctorId = visit.currentDoctorId ?? step.order?.doctorId;
+      if (doctorId)
+        await this.notifications.create(
+          {
+            userId: doctorId,
+            visitId: visit.id,
+            type: input.isPanicValue ? 'LAB_CRITICAL_RESULT' : 'LAB_RESULT_READY',
+            title: input.isPanicValue
+              ? 'Kết quả xét nghiệm có cảnh báo nguy cấp'
+              : 'Đã có kết quả xét nghiệm',
+            message: input.isPanicValue
+              ? 'Kết quả có cảnh báo nguy cấp. Vui lòng xem nội dung và đánh giá người bệnh.'
+              : response.autoRecallTriggered
+                ? 'Đã đủ kết quả xét nghiệm; lượt khám đang chờ khám lại.'
+                : 'Một kết quả đã được trả; còn bước chưa hoàn tất.',
+            metadata: { stepId: step.id, departmentCode: step.department.code },
+          },
+          manager,
+        );
+      await this.notifications.create(
+        {
+          userId: visit.patientId,
+          visitId: visit.id,
+          type: 'LAB_RESULT_READY',
+          title: 'Đã có kết quả xét nghiệm',
+          message: response.autoRecallTriggered
+            ? 'Đã đủ kết quả xét nghiệm. Vui lòng quay lại phòng khám và theo dõi hướng dẫn của bác sĩ.'
+            : 'Một kết quả đã hoàn tất. Vui lòng tiếp tục thực hiện các chỉ định còn lại.',
+          metadata: {
+            stepId: step.id,
+            remainingDiagnosticSteps: response.remainingDiagnosticSteps,
+          },
+        },
+        manager,
+      );
+      await this.audit.log(
+        {
+          action: 'SUBMIT_LAB_RESULT',
+          actorId: technicianId,
+          actorRole: Role.LAB_TECHNICIAN,
+          targetEntityType: 'VisitStep',
+          targetEntityId: step.id,
+          metadata: {
+            visitId: visit.id,
+            resultId: saved.id,
+            isPanicValue: saved.isPanicValue,
+            remainingDiagnosticSteps: response.remainingDiagnosticSteps,
+          },
+        },
+        manager,
+      );
+      return response;
     });
+  }
+
+  private async submissionResponse(
+    manager: EntityManager,
+    step: VisitStep,
+    result: ParaclinicalResult,
+    replayed: boolean,
+  ) {
+    const remainingDiagnosticSteps = await manager.getRepository(VisitStep).count({
+      where: {
+        visitId: step.visitId,
+        isReExam: false,
+        status: Not(StepStatus.COMPLETED),
+      },
+    });
+    return {
+      resultId: result.id,
+      stepId: step.id,
+      stepStatus: step.status,
+      approvedAt: result.approvedAt,
+      isPanicValue: result.isPanicValue,
+      remainingDiagnosticSteps,
+      autoRecallTriggered: remainingDiagnosticSteps === 0,
+      replayed,
+    };
   }
 
   async getResult(stepId: string, caller: { id: string; role: Role }) {
     const result = await this.resultRepository.findOne({
       where: { stepId },
-      relations: { step: { visit: true }, technician: true },
+      relations: {
+        step: { visit: true, startedBy: true },
+        technician: true,
+      },
     });
-
-    if (!result) {
-      throw new NotFoundException(`Result for step ${stepId} not found`);
-    }
-    if (caller.role === Role.PATIENT && result.step?.visit?.patientId !== caller.id) {
-      throw new ForbiddenException('Patients may only access their own diagnostic results.');
-    }
-
-    // Map to safe fields — never return raw entity
+    if (!result) throw new NotFoundException('Chưa có kết quả đã lưu cho chỉ định này.');
+    if (caller.role === Role.PATIENT && result.step?.visit?.patientId !== caller.id)
+      throw new ForbiddenException('Người bệnh chỉ được xem kết quả của mình.');
     return {
       resultId: result.id,
       stepId: result.stepId,
@@ -203,6 +353,7 @@ export class ParaclinicalService {
       panicAlertDetails: result.panicAlertDetails,
       dicomImageUrls: result.dicomImageUrls,
       approvedAt: result.approvedAt,
+      startedAt: result.step?.startedAt ?? null,
       stepStatus: result.step?.status,
       technician: result.technician
         ? { id: result.technician.id, name: result.technician.name }

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 import { Notification } from './notification.entity';
@@ -16,6 +16,20 @@ export class NotificationService {
       Partial<Pick<Notification, 'visitId' | 'metadata'>>,
     manager?: EntityManager,
   ) {
+    for (const [field, max] of [
+      ['type', 50],
+      ['title', 255],
+      ['message', Infinity],
+    ] as const) {
+      const value = data[field];
+      if (typeof value !== 'string' || !value.trim() || value.length > max)
+        throw new BadRequestException('Nội dung thông báo không hợp lệ.');
+    }
+    if (
+      data.metadata != null &&
+      (typeof data.metadata !== 'object' || Array.isArray(data.metadata))
+    )
+      throw new BadRequestException('Metadata thông báo phải là đối tượng JSON.');
     const repo = manager ? manager.getRepository(Notification) : this.notifications;
     return repo.save(repo.create(data));
   }
@@ -68,10 +82,16 @@ export class NotificationService {
   }
 
   async markRead(id: string, userId: string) {
+    const result = await this.notifications
+      .createQueryBuilder()
+      .update(Notification)
+      .set({ readAt: () => 'COALESCE(read_at, CURRENT_TIMESTAMP)' })
+      .where('id = :id AND user_id = :userId', { id, userId })
+      .execute();
+    if (!result.affected) throw new NotFoundException('Notification not found');
     const notification = await this.notifications.findOne({ where: { id, userId } });
     if (!notification) throw new NotFoundException('Notification not found');
-    notification.readAt ??= new Date();
-    return this.notifications.save(notification);
+    return notification;
   }
 
   async markAllRead(userId: string) {

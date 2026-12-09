@@ -1,0 +1,310 @@
+[
+  {
+    "id": "KW-T01",
+    "text": "Ho nhiều, rát cổ",
+    "status": "SUGGESTION_AVAILABLE",
+    "department": "P.105",
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T02",
+    "text": "ho có đòm",
+    "status": "SUGGESTION_AVAILABLE",
+    "department": "P.105",
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T03",
+    "text": "HO CO DAM",
+    "status": "SUGGESTION_AVAILABLE",
+    "department": "P.105",
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T04",
+    "text": "ho khạc đờm",
+    "status": "SUGGESTION_AVAILABLE",
+    "department": "P.105",
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T05",
+    "text": "Ho kéo dài",
+    "status": "SUGGESTION_AVAILABLE",
+    "department": "P.105",
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T06",
+    "text": "Không ho; tiểu buốt",
+    "status": "SUGGESTION_AVAILABLE",
+    "department": "P.106",
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T07",
+    "text": "không ho nhiều",
+    "status": "INSUFFICIENT_DATA",
+    "department": null,
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T08",
+    "text": "không ho và tiểu buốt",
+    "status": "REVIEW_REQUIRED",
+    "department": null,
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T09",
+    "text": "không ho nhưng tiểu buốt",
+    "status": "SUGGESTION_AVAILABLE",
+    "department": "P.106",
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T10",
+    "text": "không ho chỉ tiểu buốt",
+    "status": "REVIEW_REQUIRED",
+    "department": null,
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T11",
+    "text": "Mẹ tôi ho nhiều",
+    "status": "REVIEW_REQUIRED",
+    "department": null,
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T12",
+    "text": "Có thể tiểu ra máu",
+    "status": "REVIEW_REQUIRED",
+    "department": null,
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T13",
+    "text": "Đau đầu",
+    "status": "INSUFFICIENT_DATA",
+    "department": null,
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T14",
+    "text": "tái khám huyết áp",
+    "status": "SUGGESTION_AVAILABLE",
+    "department": "P.103",
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T15",
+    "text": "tiền sử tăng huyết áp",
+    "status": "SUGGESTION_AVAILABLE",
+    "department": "P.103",
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T16",
+    "text": "không có tiền sử tăng huyết áp",
+    "status": "INSUFFICIENT_DATA",
+    "department": null,
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T17",
+    "text": "đái buốt",
+    "status": "SUGGESTION_AVAILABLE",
+    "department": "P.106",
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T18",
+    "text": "tiểu nhiều lần",
+    "status": "SUGGESTION_AVAILABLE",
+    "department": "P.106",
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T19",
+    "text": "đau hông lưng",
+    "status": "SUGGESTION_AVAILABLE",
+    "department": "P.106",
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T20",
+    "text": "nước tiểu có máu",
+    "status": "SUGGESTION_AVAILABLE",
+    "department": "P.106",
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T21",
+    "text": "ho nhiều; tiểu buốt",
+    "status": "REVIEW_REQUIRED",
+    "department": null,
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T22",
+    "text": "ho nhiều; ho kéo dài",
+    "status": "SUGGESTION_AVAILABLE",
+    "department": "P.105",
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T23",
+    "text": "ho ra máu",
+    "status": "REVIEW_REQUIRED",
+    "department": null,
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T24",
+    "text": "đau ngực và ho nhiều",
+    "status": "REVIEW_REQUIRED",
+    "department": null,
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T25",
+    "text": "khó thở",
+    "status": "REVIEW_REQUIRED",
+    "department": null,
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T26",
+    "text": "không khó thở; ho nhiều",
+    "status": "SUGGESTION_AVAILABLE",
+    "department": "P.105",
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T27",
+    "text": "họ tên là Minh",
+    "status": "INSUFFICIENT_DATA",
+    "department": null,
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T28",
+    "text": "rát cổ",
+    "status": "INSUFFICIENT_DATA",
+    "department": null,
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T29",
+    "text": "đau lưng",
+    "status": "INSUFFICIENT_DATA",
+    "department": null,
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T30",
+    "text": "ho nhìu",
+    "status": "INSUFFICIENT_DATA",
+    "department": null,
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T31",
+    "text": "không chỉ ho nhiều",
+    "status": "REVIEW_REQUIRED",
+    "department": null,
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T32",
+    "text": "không giảm ho nhiều",
+    "status": "REVIEW_REQUIRED",
+    "department": null,
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T33",
+    "text": "ho nhiều; không ho",
+    "status": "REVIEW_REQUIRED",
+    "department": null,
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T34",
+    "text": "Từng bị ho nhiều",
+    "status": "REVIEW_REQUIRED",
+    "department": null,
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T35",
+    "text": "",
+    "status": "INSUFFICIENT_DATA",
+    "department": null,
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T36",
+    "text": "không phải là không tiểu buốt",
+    "status": "REVIEW_REQUIRED",
+    "department": null,
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T37",
+    "text": "tiểu nhiều",
+    "status": "INSUFFICIENT_DATA",
+    "department": null,
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T38",
+    "text": "ho",
+    "status": "INSUFFICIENT_DATA",
+    "department": null,
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T39",
+    "text": "tái khám huyết áp",
+    "status": "SUGGESTION_AVAILABLE",
+    "department": "P.103",
+    "noCurrentSymptoms": true
+  },
+  {
+    "id": "KW-T40",
+    "text": "ho nhiều",
+    "status": "REVIEW_REQUIRED",
+    "department": null,
+    "noCurrentSymptoms": true
+  },
+  {
+    "id": "KW-T41",
+    "text": "ho nhiều không có đờm",
+    "status": "REVIEW_REQUIRED",
+    "department": null,
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T42",
+    "text": "Con tôi ho nhiều",
+    "status": "REVIEW_REQUIRED",
+    "department": null,
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T43",
+    "text": "khong ho nhung tieu buot",
+    "status": "SUGGESTION_AVAILABLE",
+    "department": "P.106",
+    "noCurrentSymptoms": false
+  },
+  {
+    "id": "KW-T44",
+    "text": "Ho nhiều đã hết",
+    "status": "REVIEW_REQUIRED",
+    "department": null,
+    "noCurrentSymptoms": false
+  }
+]

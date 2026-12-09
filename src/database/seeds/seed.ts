@@ -28,8 +28,6 @@ import {
 } from '../../visit/enums/queue-ticket.enum';
 import { StepStatus } from '../../visit/enums/step-status.enum';
 import { ParaclinicalResult } from '../../paraclinical/entities/paraclinical-result.entity';
-import { Appointment } from '../../appointment/entities/appointment.entity';
-import { AppointmentStatus } from '../../appointment/enums/appointment-status.enum';
 
 type DemoVisitFixture = {
   key: string;
@@ -266,7 +264,6 @@ async function seedDemoScenarios(
       priorityReason: fixture.priorityReason,
       chiefComplaint: fixture.chiefComplaint,
       symptomOnset: fixture.intakeCompleted ? 'Hôm nay' : undefined,
-      symptomDuration: fixture.intakeCompleted ? '2 ngày' : undefined,
       symptomSeverity: fixture.redFlag
         ? 'Nặng'
         : fixture.intakeCompleted
@@ -335,8 +332,6 @@ async function seedDemoScenarios(
         respiratoryRate: fixture.redFlag ? 28 : 16,
         weightKg: 62,
         heightCm: 168,
-        news2Score: fixture.redFlag ? 9 : 0,
-        news2Risk: fixture.redFlag ? 'HIGH' : 'LOW',
         isRedFlag: !!fixture.redFlag,
         redFlagReason: fixture.redFlag
           ? 'Hypotension and hypoxia require emergency dispatch'
@@ -424,113 +419,6 @@ async function seedDemoScenarios(
 
   console.log(`✅ Seeded ${DEMO_VISITS.length} demo workflow visits for ${businessDate}.`);
   return visits;
-}
-
-type DemoAppointmentFixture = {
-  appointmentCode: string;
-  patientEmail: string;
-  departmentCode?: string;
-  scheduledTime: string;
-  status: AppointmentStatus;
-  chiefComplaint?: string;
-  visitKey?: string;
-};
-
-const DEMO_APPOINTMENTS: DemoAppointmentFixture[] = [
-  {
-    appointmentCode: 'APT-DEMO-001',
-    patientEmail: 'patient.appointment.anna@example.com',
-    departmentCode: 'P.102',
-    scheduledTime: '09:00',
-    status: AppointmentStatus.BOOKED,
-    chiefComplaint: 'E2E check-in: persistent abdominal discomfort',
-  },
-  {
-    appointmentCode: 'APT-DEMO-002',
-    patientEmail: 'patient.appointment.bao@example.com',
-    departmentCode: 'P.105',
-    scheduledTime: '10:30',
-    status: AppointmentStatus.BOOKED,
-    chiefComplaint: 'E2E cancellation: scheduled follow-up consultation',
-  },
-  {
-    appointmentCode: 'APT-DEMO-003',
-    patientEmail: 'patient.sophia@example.com',
-    departmentCode: 'P.102',
-    scheduledTime: '08:30',
-    status: AppointmentStatus.CHECKED_IN,
-    chiefComplaint: 'Scheduled upper abdominal pain assessment',
-    visitKey: 'in-examination',
-  },
-  {
-    appointmentCode: 'APT-DEMO-004',
-    patientEmail: 'patient.aaron@example.com',
-    departmentCode: 'P.102',
-    scheduledTime: '11:00',
-    status: AppointmentStatus.CANCELLED,
-    chiefComplaint: 'Scheduled respiratory symptom assessment',
-  },
-  {
-    appointmentCode: 'APT-DEMO-005',
-    patientEmail: 'patient.linda@example.com',
-    departmentCode: 'P.102',
-    scheduledTime: '08:00',
-    status: AppointmentStatus.NO_SHOW,
-    chiefComplaint: 'Scheduled headache follow-up',
-  },
-  {
-    appointmentCode: 'APT-DEMO-006',
-    patientEmail: 'patient.appointment.chau@example.com',
-    departmentCode: 'P.105',
-    scheduledTime: '13:30',
-    status: AppointmentStatus.BOOKED,
-    chiefComplaint: 'E2E second check-in: persistent cough assessment',
-  },
-];
-
-async function seedDemoAppointments(
-  users: Map<string, User>,
-  departments: Map<string, Department>,
-  visits: Map<string, Visit>,
-) {
-  const appointmentRepo = dataSource.getRepository(Appointment);
-  const receptionist = users.get('reception.clara@ezhealthcare.com');
-  const { businessDate } = getBusinessTime();
-  if (!receptionist) throw new Error('Demo receptionist account was not created.');
-
-  for (const fixture of DEMO_APPOINTMENTS) {
-    const patient = users.get(fixture.patientEmail);
-    const department = fixture.departmentCode ? departments.get(fixture.departmentCode) : undefined;
-    const visit = fixture.visitKey ? visits.get(fixture.visitKey) : undefined;
-    if (!patient || (fixture.departmentCode && !department) || (fixture.visitKey && !visit)) {
-      throw new Error(
-        `Demo appointment ${fixture.appointmentCode} is missing a required relation.`,
-      );
-    }
-
-    let appointment = await appointmentRepo.findOne({
-      where: { appointmentCode: fixture.appointmentCode },
-    });
-    appointment ??= appointmentRepo.create({ appointmentCode: fixture.appointmentCode });
-    const scheduledAt = new Date(`${businessDate}T${fixture.scheduledTime}:00.000+07:00`);
-    Object.assign(appointment, {
-      patientId: patient.id,
-      departmentId: department?.id,
-      scheduledAt,
-      status: fixture.status,
-      chiefComplaint: fixture.chiefComplaint,
-      checkedInAt: fixture.status === AppointmentStatus.CHECKED_IN ? new Date() : undefined,
-      checkedInById: fixture.status === AppointmentStatus.CHECKED_IN ? receptionist.id : undefined,
-      visitId: visit?.id,
-      cancelledAt: fixture.status === AppointmentStatus.CANCELLED ? new Date() : undefined,
-      cancellationReason:
-        fixture.status === AppointmentStatus.CANCELLED
-          ? 'Patient requested cancellation.'
-          : undefined,
-    });
-    await appointmentRepo.save(appointment);
-  }
-  console.log(`✅ Seeded ${DEMO_APPOINTMENTS.length} reception appointments for ${businessDate}.`);
 }
 
 async function runSeed() {
@@ -700,7 +588,7 @@ async function runSeed() {
           .createQueryBuilder()
           .insert()
           .values({
-            businessDate: date.toISOString().slice(0, 10),
+            shiftDate: date.toISOString().slice(0, 10),
             shiftType,
             deskCode,
             receptionistId: receptionist.id,
@@ -728,15 +616,7 @@ async function runSeed() {
   // 6. Seed a resettable local dataset which exposes every staff workspace to a real case.
   console.log('--- 6. SEEDING ACTOR WORKFLOW DEMO CASES ---');
   const allUsers = await userRepo.find();
-  const demoVisits = await seedDemoScenarios(
-    new Map(allUsers.map((user) => [user.email, user])),
-    deptMap,
-  );
-  await seedDemoAppointments(
-    new Map(allUsers.map((user) => [user.email, user])),
-    deptMap,
-    demoVisits,
-  );
+  await seedDemoScenarios(new Map(allUsers.map((user) => [user.email, user])), deptMap);
 
   await dataSource.destroy();
   console.log('🎉 Clinical Foundation Seed completed successfully in English!');

@@ -1,3 +1,6 @@
+import { SystemConfig } from '../admin/entities/system-config.entity';
+import { QUEUE_PRIORITY_CONFIG_KEY } from '../common/constants/clinical.constants';
+import { resolveQueuePriorityConfig, routeHeuristicCost } from '../common/queue-priority-config';
 import { createHmac } from 'crypto';
 import {
   ConflictException,
@@ -13,7 +16,7 @@ import { PatientHistoryQueryDto } from './dto/patient-history-query.dto';
 import { DoctorHistoryQueryDto } from './dto/doctor-history-query.dto';
 import { StepStatus } from './enums/step-status.enum';
 import { AuditService } from '../common/audit.service';
-import { DEPARTMENT_CODES, QUEUE_PRIORITY_DEFAULTS } from '../common/constants/clinical.constants';
+import { DEPARTMENT_CODES } from '../common/constants/clinical.constants';
 import { DRUG_CLASS_MAP } from '../common/constants/visit.constants';
 import { toVisitDossier } from '../common/dto/response.dto';
 import { ApiConfigService } from '../config/api-config.service';
@@ -305,7 +308,9 @@ export class VisitService {
       assertTransition(visit.status, VisitStatus.COMPLETED);
       const patient = await manager.getRepository(User).findOneByOrFail({ id: visit.patientId });
       for (const item of dto.items ?? []) {
-        const conflict = checkAllergyConflict(item.medicationName, patient.allergies ?? []);
+        const conflict = checkAllergyConflict(item.medicationName, [
+          ...new Set([...(visit.clinicalSnapshot?.allergies ?? []), ...(patient.allergies ?? [])]),
+        ]);
         if (conflict) {
           throw new UnprocessableEntityException(
             `ALLERGY SAFETY WARNING: Patient has documented allergy to ${conflict}. Medication "${item.medicationName}" is contraindicated.`,
@@ -325,13 +330,15 @@ export class VisitService {
       const prescriptionRepo = manager.getRepository(Prescription);
       const itemRepo = manager.getRepository(PrescriptionItem);
       let prescription = await prescriptionRepo.findOne({ where: { visitId: id } });
+      if (prescription?.digitalSignature?.trim())
+        throw new ConflictException('Kết luận và đơn thuốc đã chốt; không thể ghi đè.');
       prescription ??= prescriptionRepo.create({ visitId: id, doctorId });
       Object.assign(prescription, {
         doctorId,
         icd10Code: dto.icd10Code,
         icd10Name: dto.icd10Name,
         notes: dto.doctorNotes,
-        revisitDate: dto.revisitDate ? new Date(dto.revisitDate) : undefined,
+        revisitDate: dto.revisitDate ?? null,
         digitalSignature: signature,
       });
       prescription = await prescriptionRepo.save(prescription);
@@ -343,10 +350,10 @@ export class VisitService {
               prescriptionId: prescription.id,
               medicationName: item.medicationName,
               dosage: item.dosage,
-              route: item.route || 'ORAL',
+              route: item.route ?? 'ORAL',
               frequency: item.frequency,
-              durationDays: item.durationDays || 7,
-              quantity: item.quantity || 1,
+              durationDays: item.durationDays ?? 7,
+              quantity: item.quantity ?? 1,
               instructions: item.instructions,
             }),
           ),
@@ -410,7 +417,11 @@ export class VisitService {
     if (callerRole === Role.DOCTOR) {
       await this.assertDoctorAssignment(callerId, visit.currentDepartmentId);
     }
-    const currentFloor = visit.currentDepartment?.floor || 1;
+    const storedConfig = await this.dataSource.getRepository(SystemConfig).findOne({
+      where: { configKey: QUEUE_PRIORITY_CONFIG_KEY },
+    });
+    const priorityConfig = resolveQueuePriorityConfig(storedConfig?.configValue);
+    const currentFloor = visit.currentDepartment?.floor ?? 0;
     const routeStations = [...(visit.steps ?? [])]
       .sort((a, b) => a.sequenceOrder - b.sequenceOrder)
       .map((step: VisitStep) => {
@@ -426,12 +437,7 @@ export class VisitService {
           floor: department?.floor,
           roomType: department?.roomType,
           estimatedWaitMin: queueWait,
-          heuristicCost: Number(
-            (
-              QUEUE_PRIORITY_DEFAULTS.alphaWaitWeight * queueWait +
-              QUEUE_PRIORITY_DEFAULTS.betaDistanceWeight * floorDiff
-            ).toFixed(2),
-          ),
+          heuristicCost: routeHeuristicCost(queueWait, floorDiff, priorityConfig),
           isReExam: step.isReExam,
         };
       });

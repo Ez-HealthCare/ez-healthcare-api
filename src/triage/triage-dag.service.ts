@@ -1,3 +1,4 @@
+import { ParaclinicalResult } from '../paraclinical/entities/paraclinical-result.entity';
 import {
   ConflictException,
   BadRequestException,
@@ -111,6 +112,11 @@ export class TriageDagService {
       const stepRepository = manager.getRepository(VisitStep);
       const departmentRepository = manager.getRepository(Department);
       const ruleRepository = manager.getRepository(TriageRule);
+      // Serialize order changes with result entry and visit conclusion.
+      await visitRepository.findOne({
+        where: { id: visitId },
+        lock: { mode: 'pessimistic_write' },
+      });
       const visit = await visitRepository.findOne({
         where: { id: visitId },
         relations: { initialDepartment: true, currentDepartment: true, vital: true },
@@ -228,6 +234,24 @@ export class TriageDagService {
           );
       }
 
+      const priorSteps = await stepRepository.find({ where: { visitId } });
+      if (priorSteps.length) {
+        const results = await manager
+          .getRepository(ParaclinicalResult)
+          .createQueryBuilder('result')
+          .innerJoin('result.step', 'step')
+          .where('step.visit_id = :visitId', { visitId })
+          .getCount();
+        if (
+          results ||
+          priorSteps.some((step) =>
+            [StepStatus.IN_PROGRESS, StepStatus.COMPLETED].includes(step.status),
+          )
+        )
+          throw new ConflictException(
+            'Chỉ định đã được thực hiện hoặc có kết quả; không thể xóa để tạo lại.',
+          );
+      }
       // 5. Persist Order & Steps
       let order = await orderRepository.findOne({ where: { visitId } });
       if (!order) {

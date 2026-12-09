@@ -184,7 +184,7 @@ try {
   );
   const schedule = async (doctor) =>
     ds.query(
-      `INSERT INTO doctor_schedules(doctor_id,department_id,"shiftDate","shiftType","slotDurationMin","maxQuota","allocatedCount") VALUES($1,$2,$3,'MORNING',15,40,0)`,
+      `INSERT INTO doctor_schedules(doctor_id,department_id,"shiftDate","shiftType","slotDurationMin","maxQuota") VALUES($1,$2,$3,'MORNING',15,40)`,
       [doctor.id, dept.id, today],
     );
   await check('doctor schedule prevents role change and deactivation', async () => {
@@ -200,7 +200,7 @@ try {
   await check('reception shift prevents role change', async () => {
     const reception = await user('RECEPTIONIST');
     await ds.query(
-      `INSERT INTO reception_desk_shifts(business_date,shift_type,desk_code,receptionist_id,accepting_calls) VALUES($1,'MORNING','01',$2,true)`,
+      `INSERT INTO reception_desk_shifts(shift_date,shift_type,desk_code,receptionist_id,accepting_calls) VALUES($1,'MORNING','01',$2,true)`,
       [today, reception.id],
     );
     await reject(() => change(reception, 'NURSE'), /ca quầy/);

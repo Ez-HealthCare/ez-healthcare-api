@@ -1,3 +1,4 @@
+import { PILOT_ROUTING_RULES } from '../../triage/pilot-mapping';
 // Local seed fixtures only. Never import into a client bundle or run against production.
 import { Role } from '../../user/enums/role.enum';
 import { RoomType } from '../../department/enums/room-type.enum';
@@ -328,7 +329,7 @@ export const SEED_DEPARTMENTS = [
   },
 ];
 
-export const SEED_RULES = [
+const LEGACY_SEED_RULES = [
   {
     symptomCode: 'SYM_FEVER_HIGH',
     symptomName: 'Sốt cao trên 38,5°C kèm rét run',
@@ -372,4 +373,19 @@ export const SEED_RULES = [
     isRedFlag: true,
     priorityWeight: 10,
   },
+];
+
+// New fixtures share the versioned consultation mapping. Do not seed the application DB to install it.
+export const SEED_RULES = [
+  ...LEGACY_SEED_RULES.filter(
+    (rule) => !PILOT_ROUTING_RULES.some((pilot) => pilot.symptomCode === rule.symptomCode),
+  ),
+  ...PILOT_ROUTING_RULES.map((rule) => ({
+    symptomCode: rule.symptomCode,
+    symptomName: rule.symptomName,
+    targetDeptCode: rule.targetDeptCode,
+    priorityWeight: rule.priorityWeight,
+    isRedFlag: false,
+    contraindicationTags: rule.contraindicationTags,
+  })),
 ];

@@ -1,0 +1,26 @@
+[
+  {
+    "subjectKey": "QA-P01",
+    "stage": "reception",
+    "queueCycle": "initial",
+    "calculatedAt": "2026-12-03T08:00:00+07:00",
+    "estimatedStartAt": null,
+    "actualStartedAt": null
+  },
+  {
+    "subjectKey": "QA-P01",
+    "stage": "nurse",
+    "queueCycle": "initial",
+    "calculatedAt": "2026-12-03T08:00:00+07:00",
+    "estimatedStartAt": null,
+    "actualStartedAt": null
+  },
+  {
+    "subjectKey": "QA-P01",
+    "stage": "doctor",
+    "queueCycle": "initial",
+    "calculatedAt": "2026-12-03T08:00:00+07:00",
+    "estimatedStartAt": null,
+    "actualStartedAt": null
+  }
+]

@@ -1,4 +1,4 @@
-import { Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
+import { Check, Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
 import { BaseEntity } from '../../database/entities/base.entity';
 import { User } from '../../database/entities/user.entity';
 import { ReceptionDeskShift } from './reception-desk-shift.entity';
@@ -6,6 +6,16 @@ import type { Visit } from './visit.entity';
 import { QueueTicketKind, QueueTicketStatus } from '../enums/queue-ticket.enum';
 
 @Entity('queue_tickets')
+@Check('ck_queue_ticket_sequence_positive', 'sequence > 0')
+@Check('ck_queue_ticket_call_attempts_nonnegative', 'call_attempts >= 0')
+@Check('ck_queue_ticket_scope_nonblank', 'length(btrim(scope_key)) > 0')
+@Check('ck_queue_ticket_display_nonblank', 'length(btrim(display_number)) > 0')
+@Check('ck_queue_ticket_idempotency_nonblank', 'length(btrim(idempotency_key)) > 0')
+@Check('ck_queue_ticket_reissue_not_self', 'reissue_of_id IS NULL OR reissue_of_id <> id')
+@Check(
+  'ck_queue_ticket_reception_code',
+  `reception_desk_code IS NULL OR reception_desk_code ~ '^(0[1-9]|[1-9][0-9])$'`,
+)
 @Index('uq_queue_ticket_sequence', ['kind', 'scopeKey', 'businessDate', 'sequence'], {
   unique: true,
 })
@@ -24,11 +34,11 @@ export class QueueTicket extends BaseEntity {
   @Column({ name: 'visit_id', type: 'uuid' })
   visitId: string;
 
-  @ManyToOne('Visit')
-  @JoinColumn({ name: 'visit_id' })
+  @ManyToOne('Visit', { nullable: false, onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'visit_id', foreignKeyConstraintName: 'FK_queue_ticket_visit' })
   visit: Visit;
 
-  @Column({ type: 'enum', enum: QueueTicketKind })
+  @Column({ type: 'enum', enum: QueueTicketKind, enumName: 'queue_ticket_kind_enum' })
   kind: QueueTicketKind;
 
   @Column({ name: 'scope_key', type: 'varchar', length: 100 })
@@ -43,18 +53,27 @@ export class QueueTicket extends BaseEntity {
   @Column({ name: 'display_number', type: 'varchar', length: 30 })
   displayNumber: string;
 
-  @Column({ type: 'enum', enum: QueueTicketStatus, default: QueueTicketStatus.ACTIVE })
+  @Column({
+    type: 'enum',
+    enum: QueueTicketStatus,
+    enumName: 'queue_ticket_status_enum',
+    default: QueueTicketStatus.ACTIVE,
+  })
   status: QueueTicketStatus;
 
   @Column({ name: 'issued_by_id', type: 'uuid', nullable: true })
   issuedById?: string;
 
   @ManyToOne(() => User, { nullable: true })
-  @JoinColumn({ name: 'issued_by_id' })
+  @JoinColumn({ name: 'issued_by_id', foreignKeyConstraintName: 'FK_queue_ticket_issuer' })
   issuedBy?: User;
 
   @Column({ name: 'reissue_of_id', type: 'uuid', nullable: true })
   reissueOfId?: string;
+
+  @ManyToOne(() => QueueTicket, { nullable: true, onDelete: 'NO ACTION' })
+  @JoinColumn({ name: 'reissue_of_id', foreignKeyConstraintName: 'FK_queue_ticket_reissue' })
+  reissueOf?: QueueTicket;
 
   @Column({ name: 'reissue_reason', type: 'text', nullable: true })
   reissueReason?: string;
@@ -84,7 +103,10 @@ export class QueueTicket extends BaseEntity {
   receptionDeskShiftId?: string | null;
 
   @ManyToOne(() => ReceptionDeskShift, { nullable: true })
-  @JoinColumn({ name: 'reception_desk_shift_id' })
+  @JoinColumn({
+    name: 'reception_desk_shift_id',
+    foreignKeyConstraintName: 'queue_tickets_reception_desk_shift_id_fkey',
+  })
   receptionDeskShift?: ReceptionDeskShift;
 
   @Column({ name: 'reception_desk_code', type: 'varchar', length: 2, nullable: true })

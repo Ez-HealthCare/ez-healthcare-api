@@ -108,6 +108,7 @@ describe('AuthService (production implementation)', () => {
   });
 
   afterEach(() => {
+    jest.useRealTimers();
     jest.restoreAllMocks();
   });
 
@@ -123,7 +124,36 @@ describe('AuthService (production implementation)', () => {
       expect(payload.role).toBe(role);
       expect(payload.sid).toBe(session.id);
       expect(session.tokenHash).not.toBe(result.refreshToken);
-      expect(session.expiresAt.getTime() - Date.now()).toBeLessThanOrEqual(8 * 60 * 60_000);
+      expect(session.expiresAt.getTime() - Date.now()).toBeLessThanOrEqual(5 * 60 * 60_000);
+    },
+  );
+
+  it.each([
+    [Role.NURSE, false, 5 * 60 * 60_000],
+    [Role.NURSE, true, 7 * 24 * 60 * 60_000],
+    [Role.PATIENT, false, 5 * 60 * 60_000],
+    [Role.PATIENT, true, 7 * 24 * 60 * 60_000],
+  ] as const)(
+    'issues %s sessions with rememberMe=%s for exactly %s ms',
+    async (role, rememberMe, lifetime) => {
+      const now = Date.parse('2026-12-04T03:00:00Z');
+      jest.useFakeTimers({ now, doNotFake: ['nextTick', 'setImmediate'] });
+      user.role = role;
+      const credentials = { email: user.email, password: 'Correct@123', rememberMe };
+      const login =
+        role === Role.PATIENT
+          ? await service.login(credentials)
+          : await service.loginStaff(credentials);
+      expect(session.expiresAt.getTime()).toBe(now + lifetime);
+      expect(login.expiresAt.getTime()).toBe(now + lifetime);
+      expect(login.rememberMe).toBe(rememberMe);
+      jest.setSystemTime(now + 60 * 60_000);
+      const refreshed = await service.refresh(login.refreshToken);
+      expect(refreshed.expiresAt.getTime()).toBe(now + lifetime);
+      jest.setSystemTime(now + lifetime);
+      await expect(service.refresh(refreshed.refreshToken)).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
     },
   );
 
@@ -148,7 +178,7 @@ describe('AuthService (production implementation)', () => {
       password: 'Correct@123',
       rememberMe: true,
     });
-    expect(session.expiresAt.getTime() - Date.now()).toBeGreaterThan(29 * 24 * 60 * 60_000);
+    expect(session.expiresAt.getTime() - Date.now()).toBeGreaterThan(6 * 24 * 60 * 60_000);
     const refreshed = await service.refresh(login.refreshToken);
     expect(refreshed.refreshToken).not.toBe(login.refreshToken);
     await expect(service.refresh(login.refreshToken)).rejects.toBeInstanceOf(UnauthorizedException);

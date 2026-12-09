@@ -16,7 +16,18 @@ export function hasCompleteVitals(vital: unknown): boolean {
     if ((typeof raw !== 'number' && typeof raw !== 'string') || String(raw).trim() === '')
       return false;
     const number = Number(raw);
-    return Number.isFinite(number) && number >= Number(min) && number <= Number(max);
+    const integerRequired = [
+      'bloodPressureSystolic',
+      'bloodPressureDiastolic',
+      'heartRate',
+      'respiratoryRate',
+    ].includes(String(field));
+    return (
+      Number.isFinite(number) &&
+      (!integerRequired || Number.isInteger(number)) &&
+      number >= Number(min) &&
+      number <= Number(max)
+    );
   });
 }
 
@@ -30,7 +41,7 @@ export function isIntakeReady(
   )
     return false;
   try {
-    validateDeclaration(visit.nurseDeclaration);
+    validateDeclaration(visit.nurseDeclaration, true);
     return true;
   } catch {
     return false;

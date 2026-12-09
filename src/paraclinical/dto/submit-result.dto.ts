@@ -4,7 +4,7 @@ import { IsArray, IsBoolean, IsObject, IsOptional, IsString } from 'class-valida
 export class SubmitResultDto {
   @ApiPropertyOptional({
     description: 'Laboratory quantitative values as key-value pairs',
-    example: { WBC: '8.5', RBC: '4.8', Platelets: '250', Potassium: '4.2' },
+    example: { QA_MARKER: { value: '1', unit: 'test', referenceRange: 'Dữ liệu ví dụ' } },
   })
   @IsOptional()
   @IsObject()

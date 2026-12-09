@@ -1,3 +1,5 @@
+import { IsIn } from 'class-validator';
+import { Transform } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsEmail, IsEnum, IsNotEmpty, IsOptional, IsString, MinLength } from 'class-validator';
 import { Role } from '../../user/enums/role.enum';
@@ -6,6 +8,7 @@ export class CreateStaffUserDto {
   @ApiProperty({ description: 'Full name of staff member', example: 'BS. Nguyễn Văn A' })
   @IsNotEmpty()
   @IsString()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   name: string;
 
   @ApiProperty({
@@ -45,8 +48,9 @@ export class CreateStaffUserDto {
   @IsString()
   nationalId?: string;
 
-  @ApiPropertyOptional({ description: 'Gender (Nam, Nữ, Khác)', example: 'Nam' })
+  @ApiPropertyOptional({ description: 'Gender (MALE, FEMALE)', example: 'MALE' })
   @IsOptional()
   @IsString()
+  @IsIn(['MALE', 'FEMALE'], { message: 'Vui lòng chọn Nam hoặc Nữ.' })
   gender?: string;
 }

@@ -234,6 +234,29 @@ describe('AdminService', () => {
     }).compile();
 
     service = module.get<AdminService>(AdminService);
+    mockConfigRepo.manager = {
+      transaction: async (run: any) => run({ getRepository: () => mockConfigRepo }),
+    };
+    mockScheduleRepo.manager = {
+      transaction: async (run: (manager: unknown) => Promise<unknown>) =>
+        run({
+          query: jest.fn<any>().mockResolvedValue([{ count: 0, already_admitted: false }]),
+          getRepository: (entity: unknown) =>
+            entity === DoctorSchedule
+              ? mockScheduleRepo
+              : entity === Department
+                ? mockDepartmentRepo
+                : mockUserRepo,
+        }),
+    };
+    mockReceptionShiftRepo.manager = {
+      transaction: async (run: (manager: unknown) => Promise<unknown>) =>
+        run({
+          query: jest.fn<any>().mockResolvedValue([{ count: 0 }]),
+          getRepository: (entity: unknown) =>
+            entity === ReceptionDeskShift ? mockReceptionShiftRepo : mockUserRepo,
+        }),
+    };
     mockUserRepo.manager = {
       transaction: async (run: (manager: unknown) => Promise<unknown>) =>
         run({
@@ -364,6 +387,7 @@ describe('AdminService', () => {
       expect(res.version).toBe(2);
       expect(mockAuditService.log).toHaveBeenCalledWith(
         expect.objectContaining({ action: 'UPDATE_SYSTEM_CONFIG' }),
+        expect.anything(),
       );
     });
 
@@ -428,11 +452,10 @@ describe('AdminService', () => {
       expect(eta.distribution.under3Min).toBe(1);
     });
 
-    it('computes triage risk breakdown (NEWS2 & Red flags)', async () => {
+    it('reports recorded red flags without a retired risk score', async () => {
       const triage = await service.getTriageRiskReport({});
       expect(triage.totalVitals).toBe(2);
-      expect(triage.riskTiers.low.count).toBe(1);
-      expect(triage.riskTiers.high.count).toBe(1);
+      expect(triage).not.toHaveProperty('riskTiers');
       expect(triage.redFlags.count).toBe(1);
     });
 
@@ -478,7 +501,7 @@ describe('AdminService', () => {
 
       const res = await service.createReceptionShift(
         {
-          businessDate: '2026-11-20',
+          shiftDate: '2026-11-20',
           shiftType: ShiftType.MORNING,
           deskCode: '01',
           receptionistId: 'rec-1',
@@ -489,6 +512,7 @@ describe('AdminService', () => {
       expect(res.deskCode).toBe('01');
       expect(mockAuditService.log).toHaveBeenCalledWith(
         expect.objectContaining({ action: 'CREATE_RECEPTION_SHIFT' }),
+        expect.anything(),
       );
     });
   });
@@ -506,8 +530,8 @@ describe('AdminService', () => {
         const repo = kind === 'doctor' ? mockScheduleRepo : mockReceptionShiftRepo;
         repo.findOne.mockResolvedValue({
           id: 'shift-1',
+          departmentId: 'room',
           shiftDate: '2026-11-26',
-          businessDate: '2026-11-26',
           shiftType: ShiftType.MORNING,
         });
         const result =
@@ -525,10 +549,12 @@ describe('AdminService', () => {
         const repo = kind === 'doctor' ? mockScheduleRepo : mockReceptionShiftRepo;
         repo.findOne.mockResolvedValue({
           id: 'shift-1',
+          departmentId: 'room',
           shiftDate: '2026-11-26',
-          businessDate: '2026-11-26',
           shiftType: ShiftType.AFTERNOON,
         });
+        if (kind === 'doctor')
+          mockDepartmentRepo.findOne.mockResolvedValue({ id: 'room', code: 'P.105' });
         await (kind === 'doctor'
           ? service.deleteSchedule('shift-1', adminActor)
           : service.deleteReceptionShift('shift-1', adminActor));
@@ -536,5 +562,65 @@ describe('AdminService', () => {
         expect(mockAuditService.log).toHaveBeenCalled();
       },
     );
+  });
+  it.each([undefined, 8])(
+    'creates a schedule with room default or explicit quota: %s',
+    async (quota) => {
+      mockDepartmentRepo.findOne.mockResolvedValue({
+        id: 'room',
+        isActive: true,
+        roomType: RoomType.CONSULTATION,
+        maxQuotaPerSlot: 23,
+        avgServiceTimeMin: 17,
+      });
+      mockUserRepo.findOne.mockResolvedValue({ id: 'doctor', role: Role.DOCTOR });
+      mockScheduleRepo.findOne.mockResolvedValue(null);
+      await service.createSchedule({
+        doctorId: 'doctor',
+        departmentCode: 'P.105',
+        shiftDate: '2026-12-05',
+        shiftType: ShiftType.MORNING,
+        maxQuota: quota,
+      });
+      expect(mockScheduleRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({ maxQuota: quota ?? 23, slotDurationMin: 17 }),
+      );
+    },
+  );
+  it('creates rooms on floor 0 by default and persists normalized Vietnamese labels', async () => {
+    mockDepartmentRepo.findOne.mockResolvedValue(null);
+    await service.createDepartment({
+      code: ' P.555 ',
+      name: ' General Internal Medicine Clinic ',
+      roomType: RoomType.CONSULTATION,
+    });
+    expect(mockDepartmentRepo.findOne).toHaveBeenCalledWith({ where: { code: 'P.555' } });
+    expect(mockDepartmentRepo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ code: 'P.555', name: 'Phòng khám Nội tổng quát', floor: 0 }),
+    );
+  });
+  it('preserves explicit shift duration instead of replacing it with the room default', async () => {
+    mockDepartmentRepo.findOne.mockResolvedValue({
+      id: 'room',
+      isActive: true,
+      roomType: RoomType.CONSULTATION,
+      maxQuotaPerSlot: 23,
+      avgServiceTimeMin: 17,
+    });
+    mockUserRepo.findOne.mockResolvedValue({ id: 'doctor', role: Role.DOCTOR, isActive: true });
+    mockScheduleRepo.findOne.mockResolvedValue(null);
+    await service.createSchedule({
+      doctorId: 'doctor',
+      departmentCode: 'P.105',
+      shiftDate: '2026-12-05',
+      shiftType: ShiftType.MORNING,
+      slotDurationMin: 12,
+    });
+    expect(mockScheduleRepo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ slotDurationMin: 12, maxQuota: 23 }),
+    );
+    expect(mockUserRepo.findOne).toHaveBeenCalledWith({
+      where: { id: 'doctor', role: Role.DOCTOR, isActive: true },
+    });
   });
 });

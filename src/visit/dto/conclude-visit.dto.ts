@@ -1,7 +1,12 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsArray,
+  IsDateString,
+  Matches,
+  MaxLength,
+  Max,
+  ValidateIf,
   IsInt,
   IsNotEmpty,
   IsOptional,
@@ -14,11 +19,15 @@ export class PrescriptionItemDto {
   @ApiProperty({ description: 'Name of the medication', example: 'Esomeprazole 40mg' })
   @IsNotEmpty()
   @IsString()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @MaxLength(255)
   medicationName: string;
 
   @ApiProperty({ description: 'Dosage specification', example: '40mg' })
   @IsNotEmpty()
   @IsString()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @MaxLength(100)
   dosage: string;
 
   @ApiPropertyOptional({
@@ -26,13 +35,18 @@ export class PrescriptionItemDto {
     example: 'ORAL',
     default: 'ORAL',
   })
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsNotEmpty()
   @IsString()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @MaxLength(50)
   route?: string;
 
   @ApiProperty({ description: 'Dosing frequency', example: '1 tablet once daily before breakfast' })
   @IsNotEmpty()
   @IsString()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @MaxLength(100)
   frequency: string;
 
   @ApiPropertyOptional({
@@ -40,15 +54,17 @@ export class PrescriptionItemDto {
     example: 14,
     default: 7,
   })
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsInt()
   @Min(1)
+  @Max(2147483647)
   durationDays?: number;
 
   @ApiPropertyOptional({ description: 'Total units/tablets dispensed', example: 14, default: 1 })
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsInt()
   @Min(1)
+  @Max(2147483647)
   quantity?: number;
 
   @ApiPropertyOptional({
@@ -64,6 +80,8 @@ export class ConcludeVisitDto {
   @ApiProperty({ description: 'Official ICD-10 diagnostic code', example: 'K29.7' })
   @IsNotEmpty()
   @IsString()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @MaxLength(20)
   icd10Code: string;
 
   @ApiProperty({
@@ -72,6 +90,8 @@ export class ConcludeVisitDto {
   })
   @IsNotEmpty()
   @IsString()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @MaxLength(255)
   icd10Name: string;
 
   @ApiPropertyOptional({
@@ -86,8 +106,10 @@ export class ConcludeVisitDto {
     description: 'Scheduled follow-up revisit date (YYYY-MM-DD)',
     example: '2026-10-22',
   })
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  @IsDateString({ strict: true })
   revisitDate?: string;
 
   @ApiPropertyOptional({

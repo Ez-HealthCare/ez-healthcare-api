@@ -27,7 +27,7 @@ const CLINIC_MUTATION =
   /^\/visits\/[^/]+\/(assign-clinic|station-arrival\/clinic|call|start-exam|report-return|requeue|transfer|orders|conclusion)$/;
 
 const POST_MUTATION =
-  /^\/visits\/(hall-ticket|reception\/(walk-in|call-next|desk\/(pause|resume))|[^/]+\/(reissue|emergency-dispatch))$|^\/appointments\/[^/]+\/reception\/check-in$|^\/reception-requests\/reception\/[^/]+\/confirm$/;
+  /^\/visits\/(hall-ticket|reception\/(walk-in|call-next|desk\/(pause|resume))|[^/]+\/(reissue|emergency-dispatch))$/;
 const PUT_MUTATION =
   /^\/visits\/[^/]+\/(reception\/(call|pause|recall|start-verification)|verify|reject-verification)$/;
 
