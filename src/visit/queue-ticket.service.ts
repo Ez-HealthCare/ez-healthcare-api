@@ -89,18 +89,25 @@ export class QueueTicketService {
 
   async expireDueTickets(now = new Date(), manager?: EntityManager): Promise<number> {
     const repo = manager?.getRepository(QueueTicket) ?? this.tickets;
+    const { businessDate } = getBusinessTime(now, this.config.queueIssuanceWindows);
     const result = await repo
       .createQueryBuilder()
       .update(QueueTicket)
       .set({
         status: QueueTicketStatus.EXPIRED,
         receptionReleasedAt: () =>
-          "CASE WHEN kind = 'HALL' AND status = 'CALLED' AND reception_desk_code IS NOT NULL THEN expires_at ELSE reception_released_at END",
+          "CASE WHEN kind = 'HALL' AND status = 'CALLED' AND reception_desk_code IS NOT NULL THEN CASE WHEN verification_started_at IS NOT NULL THEN GREATEST(expires_at, (business_date + 1)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh') ELSE expires_at END ELSE reception_released_at END",
       })
       .where('status IN (:...statuses)', {
         statuses: [QueueTicketStatus.ACTIVE, QueueTicketStatus.CALLED, QueueTicketStatus.PAUSED],
       })
       .andWhere('expires_at <= :now', { now })
+      // Closing issuance must not interrupt an owned verification already in progress.
+      // This exception ends at the hospital date boundary, not at the next staff shift.
+      .andWhere(
+        `NOT (kind = 'HALL' AND status = 'CALLED' AND verification_started_at IS NOT NULL AND reception_desk_shift_id IS NOT NULL AND reception_released_at IS NULL AND business_date = :businessDate)`,
+        { businessDate },
+      )
       .execute();
     return result.affected ?? 0;
   }

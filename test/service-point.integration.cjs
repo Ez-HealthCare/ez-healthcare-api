@@ -148,8 +148,18 @@ const checks = [];
     bb = { id: b.id, role: 'NURSE' };
   const audit = new AS(ds.getRepository(Audit));
   const service = new Service(ds, audit);
-  const p = await service.point({ kind: 'RECEPTION', code: '01', name: 'Quầy tiếp đón 01', location: 'Tầng trệt' }, actor);
-  await assert.rejects(() => service.point({ kind: 'RECEPTION', code: '09', name: 'Thiếu vị trí', location: '   ' }, actor), /Vui lòng nhập vị trí/);
+  const p = await service.point(
+    { kind: 'RECEPTION', code: '01', name: 'Quầy tiếp đón 01', location: 'Tầng trệt' },
+    actor,
+  );
+  await assert.rejects(
+    () =>
+      service.point(
+        { kind: 'RECEPTION', code: '09', name: 'Thiếu vị trí', location: '   ' },
+        actor,
+      ),
+    /Vui lòng nhập vị trí/,
+  );
   const edited = await service.point(
     { kind: 'RECEPTION', code: '01', name: 'Quầy tiếp đón 01', location: 'Tầng 1 — Sảnh tiếp đón' },
     actor,
@@ -166,7 +176,8 @@ const checks = [];
   assert.equal(triage.length, 2);
   checks.push('same code allowed in different point types');
   await assert.rejects(
-    () => service.point({ kind: 'RECEPTION', code: '01', name: 'Trùng', location: 'Tầng trệt' }, actor),
+    () =>
+      service.point({ kind: 'RECEPTION', code: '01', name: 'Trùng', location: 'Tầng trệt' }, actor),
     (e) => e.getStatus() === 409,
   );
   checks.push('duplicate point code rejected');
@@ -346,7 +357,12 @@ const checks = [];
     ds.query("UPDATE service_points SET status='ACTIVE' WHERE id=$1", [p.id]),
   );
   await assert.rejects(
-    () => service.point({ kind: 'RECEPTION', code: '01', name: 'Changed', location: 'Tầng trệt' }, actor, p.id),
+    () =>
+      service.point(
+        { kind: 'RECEPTION', code: '01', name: 'Changed', location: 'Tầng trệt' },
+        actor,
+        p.id,
+      ),
     (e) => e.getStatus() === 409,
   );
   checks.push('archived point cannot reopen directly or be edited');
@@ -367,6 +383,92 @@ const checks = [];
   );
   await service.status(p.id, { status: 'ACTIVE', expectedStatus: 'PAUSED' }, actor);
   checks.push('restore returns paused; explicit reopen required; stale expectation rejected');
+  // Real PostgreSQL regression: end-of-day expiry must spare only an owned,
+  // already-started reception verification, and only until the date changes.
+  const QueueTicket = get('visit/entities/queue-ticket.entity.js', 'QueueTicket');
+  const QueueService = get('visit/queue-ticket.service.js', 'QueueTicketService');
+  const closing = new QueueService(
+    ds.getRepository(QueueTicket),
+    ds,
+    {
+      queueIssuanceWindows: [
+        { start: '07:00', end: '11:30' },
+        { start: '13:00', end: '17:00' },
+      ],
+    },
+    {},
+    audit,
+  );
+  const [closingShift] = await ds.query(
+    `INSERT INTO reception_desk_shifts(shift_date,shift_type,desk_code,receptionist_id)
+     VALUES($1,'AFTERNOON','01',$2) RETURNING id`,
+    [qaDay, receptionist.id],
+  );
+  const closingAt = new Date(qaDay + 'T10:00:00Z');
+  const expiryCases = [];
+  for (const [i, kind, status, started] of [
+    [1, 'HALL', 'CALLED', true],
+    [2, 'HALL', 'CALLED', false],
+    [3, 'HALL', 'ACTIVE', false],
+    [4, 'CLINIC', 'CALLED', true],
+  ]) {
+    const visit = await visits.save(
+      visits.create({
+        patientId: patient.id,
+        hallTicketNumber: 'EXP-' + i,
+        status: 'HALL_WAITING',
+        createdAt: new Date(qaDay + 'T09:59:00Z'),
+      }),
+    );
+    const ticket = await ds.getRepository(QueueTicket).save({
+      visitId: visit.id,
+      kind,
+      scopeKey: 'QA_EXPIRY',
+      businessDate: qaDay,
+      sequence: i,
+      displayNumber: 'EXP-' + i,
+      status,
+      idempotencyKey: 'qa-expiry-' + i,
+      queuedAt: new Date(qaDay + 'T09:59:00Z'),
+      expiresAt: closingAt,
+      receptionDeskShiftId: started ? closingShift.id : null,
+      receptionDeskCode: i === 1 ? '01' : null,
+      verificationStartedAt: started ? new Date(qaDay + 'T09:59:00Z') : null,
+    });
+    expiryCases.push(ticket);
+  }
+  await closing.expireDueTickets(closingAt);
+  for (const [i, ticket] of expiryCases.entries()) {
+    assert.equal(
+      (await ds.getRepository(QueueTicket).findOneByOrFail({ id: ticket.id })).status,
+      i === 0 ? 'CALLED' : 'EXPIRED',
+    );
+  }
+  checks.push(
+    '17:00 expires waiting/unstarted/clinic tickets but preserves started owned reception',
+  );
+  await closing.expireDueTickets(new Date(qaDay + 'T16:59:00Z'));
+  assert.equal(
+    (await ds.getRepository(QueueTicket).findOneByOrFail({ id: expiryCases[0].id })).status,
+    'CALLED',
+  );
+  const nextDay = new Date(Date.parse(qaDay + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10);
+  await closing.expireDueTickets(new Date(nextDay + 'T00:00:00+07:00'));
+  const closed = await ds.getRepository(QueueTicket).findOneByOrFail({ id: expiryCases[0].id });
+  assert.equal(closed.status, 'EXPIRED');
+  assert.equal(
+    closed.receptionReleasedAt.toISOString(),
+    new Date(nextDay + 'T00:00:00+07:00').toISOString(),
+  );
+  assert.equal(
+    closed.verificationStartedAt.toISOString(),
+    expiryCases[0].verificationStartedAt.toISOString(),
+  );
+  assert.ok(await visits.findOneBy({ id: closed.visitId }));
+  checks.push(
+    'hospital midnight expires previous-day verification while retaining visit and start timestamp',
+  );
+
   fs.writeFileSync(
     root + '/integration-result.json',
     JSON.stringify({ database: name, passed: checks.length, checks }, null, 2),

@@ -111,6 +111,16 @@ export class VisitService {
     }
   }
 
+  private async assertDoctorVisitRead(doctorId: string, visit: Visit) {
+    const { businessDate } = getBusinessTime(new Date(), this.config.queueIssuanceWindows);
+    const ownsCurrentExamination =
+      visit.currentDoctorId === doctorId &&
+      visit.status === VisitStatus.IN_EXAMINATION &&
+      getBusinessTime(visit.createdAt, this.config.queueIssuanceWindows).businessDate ===
+        businessDate;
+    if (!ownsCurrentExamination)
+      await this.assertDoctorAssignment(doctorId, visit.currentDepartmentId);
+  }
   async emergencyDispatch(
     id: string,
     dto: EmergencyDispatchDto,
@@ -415,7 +425,7 @@ export class VisitService {
       throw new ForbiddenException('Patients may only access their own visit route.');
     }
     if (callerRole === Role.DOCTOR) {
-      await this.assertDoctorAssignment(callerId, visit.currentDepartmentId);
+      await this.assertDoctorVisitRead(callerId, visit);
     }
     const storedConfig = await this.dataSource.getRepository(SystemConfig).findOne({
       where: { configKey: QUEUE_PRIORITY_CONFIG_KEY },
@@ -470,7 +480,7 @@ export class VisitService {
       throw new ForbiddenException('Patients may only access their own visit records.');
     }
     if (callerRole === Role.DOCTOR) {
-      await this.assertDoctorAssignment(callerId, visit.currentDepartmentId);
+      await this.assertDoctorVisitRead(callerId, visit);
     }
     const prescription = await this.prescriptions.findOne({
       where: { visitId: id },

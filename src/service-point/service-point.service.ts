@@ -165,7 +165,7 @@ export class ServicePointService {
   }
   async desk(actor: PointActor) {
     const [shift] = await this.db.query(
-      `SELECT s.id,p.name,p.code,p.location,s.accepting_calls AS "acceptingCalls",s.shift_date::text AS "shiftDate",s.shift_type AS "shiftType",s.shift_ends_at AS "shiftEndsAt",(s.shift_starts_at<=now() AND s.shift_ends_at>now() AND p.status='ACTIVE') AS "inShift",v.id AS "currentVisitId",v."hallTicketNumber" AS "ticketNumber" FROM nurse_desk_shifts s JOIN service_points p ON p.id=s.point_id LEFT JOIN visits v ON v.triage_desk_shift_id=s.id AND v.status='TRIAGE_PENDING' WHERE s.nurse_id=$1 AND ((s.shift_starts_at<=now() AND s.shift_ends_at>now()) OR v.id IS NOT NULL) ORDER BY (v.id IS NOT NULL) DESC,s.shift_starts_at DESC LIMIT 1`,
+      `SELECT s.id,p.name,p.code,p.location,s.accepting_calls AS "acceptingCalls",s.shift_date::text AS "shiftDate",s.shift_type AS "shiftType",s.shift_ends_at AS "shiftEndsAt",(s.shift_starts_at<=now() AND s.shift_ends_at>now() AND p.status='ACTIVE') AS "inShift",v.id AS "currentVisitId",v."hallTicketNumber" AS "ticketNumber" FROM nurse_desk_shifts s JOIN service_points p ON p.id=s.point_id LEFT JOIN visits v ON v.triage_desk_shift_id=s.id AND v.status='TRIAGE_PENDING' WHERE s.nurse_id=$1 AND s.shift_date=(now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date AND ((s.shift_starts_at<=now() AND s.shift_ends_at>now()) OR v.id IS NOT NULL) ORDER BY (v.id IS NOT NULL) DESC,s.shift_starts_at DESC LIMIT 1`,
       [actor.id],
     );
     return shift ?? null;

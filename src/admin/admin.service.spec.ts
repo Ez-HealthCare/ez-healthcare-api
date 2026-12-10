@@ -491,6 +491,11 @@ describe('AdminService', () => {
   });
 
   describe('reception desk shifts', () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date('2026-11-20T00:00:00Z'));
+    });
+    afterEach(() => jest.useRealTimers());
     it('creates a reception shift assignment after verifying role and collision', async () => {
       mockUserRepo.findOne.mockResolvedValueOnce({
         id: 'rec-1',
@@ -523,6 +528,17 @@ describe('AdminService', () => {
     });
     afterEach(() => {
       jest.useRealTimers();
+    });
+    it('rejects creating an ended doctor shift before saving', async () => {
+      await expect(
+        service.createSchedule({
+          doctorId: 'doctor',
+          departmentCode: 'P.105',
+          shiftDate: '2026-11-26',
+          shiftType: ShiftType.MORNING,
+        }),
+      ).rejects.toThrow('Không phân công ca đã kết thúc.');
+      expect(mockScheduleRepo.save).not.toHaveBeenCalled();
     });
     it.each(['doctor', 'reception'])(
       'rejects ended %s shift without deletion or audit success',
@@ -563,9 +579,49 @@ describe('AdminService', () => {
       },
     );
   });
-  it.each([undefined, 8])(
-    'creates a schedule with room default or explicit quota: %s',
-    async (quota) => {
+  describe('doctor schedule defaults', () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date('2026-12-04T00:00:00Z'));
+    });
+    afterEach(() => jest.useRealTimers());
+    it.each([undefined, 8])(
+      'creates a schedule with room default or explicit quota: %s',
+      async (quota) => {
+        mockDepartmentRepo.findOne.mockResolvedValue({
+          id: 'room',
+          isActive: true,
+          roomType: RoomType.CONSULTATION,
+          maxQuotaPerSlot: 23,
+          avgServiceTimeMin: 17,
+        });
+        mockUserRepo.findOne.mockResolvedValue({ id: 'doctor', role: Role.DOCTOR });
+        mockScheduleRepo.findOne.mockResolvedValue(null);
+        await service.createSchedule({
+          doctorId: 'doctor',
+          departmentCode: 'P.105',
+          shiftDate: '2026-12-05',
+          shiftType: ShiftType.MORNING,
+          maxQuota: quota,
+        });
+        expect(mockScheduleRepo.create).toHaveBeenCalledWith(
+          expect.objectContaining({ maxQuota: quota ?? 23, slotDurationMin: 17 }),
+        );
+      },
+    );
+    it('creates rooms on floor 0 by default and persists normalized Vietnamese labels', async () => {
+      mockDepartmentRepo.findOne.mockResolvedValue(null);
+      await service.createDepartment({
+        code: ' P.555 ',
+        name: ' General Internal Medicine Clinic ',
+        roomType: RoomType.CONSULTATION,
+      });
+      expect(mockDepartmentRepo.findOne).toHaveBeenCalledWith({ where: { code: 'P.555' } });
+      expect(mockDepartmentRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({ code: 'P.555', name: 'Phòng khám Nội tổng quát', floor: 0 }),
+      );
+    });
+    it('preserves explicit shift duration instead of replacing it with the room default', async () => {
       mockDepartmentRepo.findOne.mockResolvedValue({
         id: 'room',
         isActive: true,
@@ -573,54 +629,21 @@ describe('AdminService', () => {
         maxQuotaPerSlot: 23,
         avgServiceTimeMin: 17,
       });
-      mockUserRepo.findOne.mockResolvedValue({ id: 'doctor', role: Role.DOCTOR });
+      mockUserRepo.findOne.mockResolvedValue({ id: 'doctor', role: Role.DOCTOR, isActive: true });
       mockScheduleRepo.findOne.mockResolvedValue(null);
       await service.createSchedule({
         doctorId: 'doctor',
         departmentCode: 'P.105',
         shiftDate: '2026-12-05',
         shiftType: ShiftType.MORNING,
-        maxQuota: quota,
+        slotDurationMin: 12,
       });
       expect(mockScheduleRepo.create).toHaveBeenCalledWith(
-        expect.objectContaining({ maxQuota: quota ?? 23, slotDurationMin: 17 }),
+        expect.objectContaining({ slotDurationMin: 12, maxQuota: 23 }),
       );
-    },
-  );
-  it('creates rooms on floor 0 by default and persists normalized Vietnamese labels', async () => {
-    mockDepartmentRepo.findOne.mockResolvedValue(null);
-    await service.createDepartment({
-      code: ' P.555 ',
-      name: ' General Internal Medicine Clinic ',
-      roomType: RoomType.CONSULTATION,
-    });
-    expect(mockDepartmentRepo.findOne).toHaveBeenCalledWith({ where: { code: 'P.555' } });
-    expect(mockDepartmentRepo.create).toHaveBeenCalledWith(
-      expect.objectContaining({ code: 'P.555', name: 'Phòng khám Nội tổng quát', floor: 0 }),
-    );
-  });
-  it('preserves explicit shift duration instead of replacing it with the room default', async () => {
-    mockDepartmentRepo.findOne.mockResolvedValue({
-      id: 'room',
-      isActive: true,
-      roomType: RoomType.CONSULTATION,
-      maxQuotaPerSlot: 23,
-      avgServiceTimeMin: 17,
-    });
-    mockUserRepo.findOne.mockResolvedValue({ id: 'doctor', role: Role.DOCTOR, isActive: true });
-    mockScheduleRepo.findOne.mockResolvedValue(null);
-    await service.createSchedule({
-      doctorId: 'doctor',
-      departmentCode: 'P.105',
-      shiftDate: '2026-12-05',
-      shiftType: ShiftType.MORNING,
-      slotDurationMin: 12,
-    });
-    expect(mockScheduleRepo.create).toHaveBeenCalledWith(
-      expect.objectContaining({ slotDurationMin: 12, maxQuota: 23 }),
-    );
-    expect(mockUserRepo.findOne).toHaveBeenCalledWith({
-      where: { id: 'doctor', role: Role.DOCTOR, isActive: true },
+      expect(mockUserRepo.findOne).toHaveBeenCalledWith({
+        where: { id: 'doctor', role: Role.DOCTOR, isActive: true },
+      });
     });
   });
 });

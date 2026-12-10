@@ -1,3 +1,4 @@
+import { isPastAdminShift } from './schedule-policy';
 import { updateSystemConfig } from './system-config-lifecycle';
 import { createReceptionDeskShift, deleteReceptionDeskShift } from './reception-shift-lifecycle';
 import { deleteDoctorSchedule } from './doctor-schedule-lifecycle';
@@ -334,6 +335,8 @@ export class AdminService {
 
   async createSchedule(dto: CreateScheduleDto) {
     return this.scheduleRepository.manager.transaction(async (manager) => {
+      if (isPastAdminShift(dto.shiftDate, dto.shiftType))
+        throw new ConflictException('Không phân công ca đã kết thúc.');
       await manager.query('SELECT pg_advisory_xact_lock(179222,1)');
       const departmentRepository = manager.getRepository(Department);
       const userRepository = manager.getRepository(User);

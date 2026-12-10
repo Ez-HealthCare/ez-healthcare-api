@@ -13,7 +13,7 @@ import { assertKeywordReview, recommendVisitSymptoms } from './keyword-review';
 import { assertAssignmentReason, validateDeclaration } from './symptom-workflow';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, In, Not, IsNull, MoreThan, Repository, Raw } from 'typeorm';
+import { EntityManager, In, Not, IsNull, Repository, Raw } from 'typeorm';
 import { AuditService } from '../common/audit.service';
 import { ELDERLY_PRIORITY_AGE, VN_OFFSET_MS } from '../common/constants/clinical.constants';
 import { ApiConfigService } from '../config/api-config.service';
@@ -103,11 +103,17 @@ export class ReceptionService {
   }
 
   private async heldTicket(manager: EntityManager, deskCode: string) {
+    const now = new Date();
+    const { businessDate } = getBusinessTime(now, this.config.queueIssuanceWindows);
     return manager.getRepository(QueueTicket).findOneBy({
       kind: QueueTicketKind.HALL,
       status: QueueTicketStatus.CALLED,
       receptionDeskCode: deskCode,
-      expiresAt: MoreThan(new Date()),
+      expiresAt: Raw(
+        (alias) =>
+          `(${alias} > :now OR (verification_started_at IS NOT NULL AND reception_released_at IS NULL AND business_date = :businessDate))`,
+        { now, businessDate },
+      ),
     });
   }
 
@@ -119,11 +125,12 @@ export class ReceptionService {
 
   async getReceptionDesk(receptionistId: string) {
     const manager = this.tickets.manager;
+    const { businessDate } = getBusinessTime(new Date(), this.config.queueIssuanceWindows);
     let desk = await this.currentDesk(manager, receptionistId);
     if (!desk) {
       const [held] = await manager.query(
-        `SELECT s.id FROM reception_desk_shifts s JOIN queue_tickets t ON t.reception_desk_shift_id=s.id WHERE s.receptionist_id=$1 AND t.status='CALLED' AND t.reception_released_at IS NULL ORDER BY s.shift_ends_at DESC LIMIT 1`,
-        [receptionistId],
+        `SELECT s.id FROM reception_desk_shifts s JOIN queue_tickets t ON t.reception_desk_shift_id=s.id WHERE s.receptionist_id=$1 AND t.business_date=$2 AND t.status='CALLED' AND t.reception_released_at IS NULL ORDER BY s.shift_ends_at DESC LIMIT 1`,
+        [receptionistId, businessDate],
       );
       if (held) desk = await manager.getRepository(ReceptionDeskShift).findOneBy({ id: held.id });
     }
@@ -140,6 +147,7 @@ export class ReceptionService {
       shiftDate: desk.shiftDate,
       shiftStartsAt: desk.shiftStartsAt,
       shiftEndsAt: desk.shiftEndsAt,
+      inShift: desk.shiftStartsAt <= new Date() && desk.shiftEndsAt > new Date(),
       shiftType: desk.shiftType,
       acceptingCalls: desk.acceptingCalls,
       workflowEnabled: this.config.receptionDeskShiftsEnabled,

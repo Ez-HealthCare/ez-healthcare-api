@@ -349,6 +349,7 @@ export class ParaclinicalService {
       serviceName: result.serviceName,
       quantitativeValues: result.quantitativeValues,
       findings: result.findings,
+      resultSummary: result.resultSummary,
       isPanicValue: result.isPanicValue,
       panicAlertDetails: result.panicAlertDetails,
       dicomImageUrls: result.dicomImageUrls,
