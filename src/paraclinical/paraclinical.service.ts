@@ -106,6 +106,8 @@ export class ParaclinicalService {
         hallTicketNumber: step.visit?.hallTicketNumber,
         clinicTicketNumber: step.visit?.clinicTicketNumber,
         patientName: step.visit?.patient?.name,
+        isPriority: !!step.visit?.isPriority,
+        priorityReason: step.visit?.priorityReason ?? null,
       };
     });
   }

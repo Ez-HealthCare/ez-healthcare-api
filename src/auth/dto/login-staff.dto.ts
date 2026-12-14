@@ -16,6 +16,7 @@ export class LoginStaffDto {
   @ApiProperty({ example: 'Doctor@123456', description: 'Password' })
   @IsNotEmpty()
   @MinLength(STAFF_PASSWORD_MIN_LENGTH, { message: 'Password must be at least 6 characters' })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   password: string;
 
   @IsOptional()
