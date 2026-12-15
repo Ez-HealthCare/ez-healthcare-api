@@ -690,6 +690,7 @@ export class QueueTicketService {
           userId: visit.patientId,
           visitId: visit.id,
           type: 'TICKET_REISSUED',
+          eventKey: ticket.id,
           title: 'Đã cấp lại số',
           message: `Số cũ ${oldTicket.displayNumber} không còn hiệu lực. Số mới: ${displayNumber}.`,
         },

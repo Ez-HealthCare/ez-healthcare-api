@@ -137,7 +137,9 @@ export class ReceptionRealtimeService implements OnModuleInit, OnModuleDestroy {
       (request.method === 'PUT' && PUT_MUTATION.test(route));
     const changes = request.method === 'POST' || request.method === 'PUT';
     const triage = changes && TRIAGE_MUTATION.test(route);
-    const clinic = changes && CLINIC_MUTATION.test(route);
+    const clinic =
+      changes &&
+      (CLINIC_MUTATION.test(route) || /^\/paraclinical\/[^/]+\/(start|result)$/.test(route));
     if (mutation || triage || clinic) {
       response.once('finish', () => {
         if (response.statusCode < 200 || response.statusCode >= 300) return;

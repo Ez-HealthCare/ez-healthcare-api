@@ -18,6 +18,8 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { AdminService } from './admin.service';
+import { NewDiagnosticDto, EditDiagnosticDto } from './dto/diagnostic-service.dto';
+import { ParseUUIDPipe } from '@nestjs/common';
 import { CreateDepartmentDto } from './dto/create-department.dto';
 import { UpdateDepartmentDto } from './dto/update-department.dto';
 import { CreateScheduleDto } from './dto/create-schedule.dto';
@@ -116,6 +118,23 @@ export class AdminController {
   // ---------------------------------------------------------
   // DEPARTMENT MANAGEMENT
   // ---------------------------------------------------------
+
+  @Get('diagnostic-services')
+  listDiagnostics() {
+    return this.adminService.listDiagnostics();
+  }
+  @Post('diagnostic-services')
+  addDiagnostic(@Body() dto: NewDiagnosticDto, @Request() req: any) {
+    return this.adminService.saveDiagnostic(dto, req.user);
+  }
+  @Put('diagnostic-services/:id')
+  editDiagnostic(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: EditDiagnosticDto,
+    @Request() req: any,
+  ) {
+    return this.adminService.saveDiagnostic(dto, req.user, id);
+  }
 
   @Get('departments')
   @ApiOperation({ summary: 'Admin: retrieve all clinic and lab departments' })

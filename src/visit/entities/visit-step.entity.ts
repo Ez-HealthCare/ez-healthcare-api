@@ -7,11 +7,20 @@ import type { User } from '../../database/entities/user.entity';
 import type { VisitOrder } from './visit-order.entity';
 
 @Entity('visit_steps')
+@Check(
+  'ck_step_service_pair',
+  `(service_code IS NULL AND service_name IS NULL) OR (NOT "isReExam" AND service_code IS NOT NULL AND service_name IS NOT NULL AND length(btrim(service_code)) > 0 AND length(btrim(service_name)) > 0)`,
+)
 @Check('ck_visit_steps_execution_pair', `(started_at IS NULL) = (started_by_id IS NULL)`)
 @Check('ck_visit_steps_started_finite', `started_at IS NULL OR isfinite(started_at)`)
 @Check('ck_visit_steps_sequence_positive', `"sequenceOrder" > 0`)
 @Check('ck_visit_steps_not_self', `prerequisite_step_id IS NULL OR prerequisite_step_id <> id`)
 export class VisitStep extends BaseEntity {
+  @Column({ name: 'service_code', type: 'varchar', length: 64, nullable: true })
+  serviceCode?: string | null;
+  @Column({ name: 'service_name', type: 'varchar', length: 255, nullable: true })
+  serviceName?: string | null;
+
   @Column({ name: 'started_at', type: 'timestamptz', nullable: true })
   startedAt?: Date | null;
 

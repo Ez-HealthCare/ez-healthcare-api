@@ -1,3 +1,4 @@
+import { labWait } from '../triage/lab-wait';
 import { SystemConfig } from '../admin/entities/system-config.entity';
 import { QUEUE_PRIORITY_CONFIG_KEY } from '../common/constants/clinical.constants';
 import { resolveQueuePriorityConfig, routeHeuristicCost } from '../common/queue-priority-config';
@@ -432,11 +433,22 @@ export class VisitService {
     });
     const priorityConfig = resolveQueuePriorityConfig(storedConfig?.configValue);
     const currentFloor = visit.currentDepartment?.floor ?? 0;
+    const labs = (visit.steps ?? []).flatMap((s) =>
+      !s.isReExam && s.department?.roomType === 'LABORATORY' ? [s.department.id] : [],
+    );
+    const wait = labs.length
+      ? await labWait(this.dataSource.getRepository(VisitStep), id, labs)
+      : undefined;
     const routeStations = [...(visit.steps ?? [])]
       .sort((a, b) => a.sequenceOrder - b.sequenceOrder)
       .map((step: VisitStep) => {
         const department = step.department;
-        const queueWait = department ? department.avgServiceTimeMin * 2 : 10;
+        const queueWait =
+          department && wait && labs.includes(department.id)
+            ? wait(department)
+            : department
+              ? department.avgServiceTimeMin * 2
+              : 10;
         const floorDiff = department ? Math.abs(department.floor - currentFloor) : 0;
         return {
           stepId: step.id,

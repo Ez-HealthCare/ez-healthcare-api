@@ -10,8 +10,8 @@ import {
 
 export class CreateOrderDto {
   @ApiProperty({
-    description: 'Array of diagnostic station department codes ordered by doctor',
-    example: ['P.201', 'P.104', 'P.203'],
+    description: 'Diagnostic service codes or legacy laboratory room codes',
+    example: ['LAB_CBC', 'LAB_ABO', 'LAB_US_ABD'],
     type: [String],
   })
   @IsNotEmpty()

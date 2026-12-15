@@ -1,3 +1,4 @@
+import { DiagnosticService } from '../department/entities/diagnostic-service.entity';
 import 'reflect-metadata';
 import { jest } from '@jest/globals';
 import { plainToInstance } from 'class-transformer';
@@ -42,6 +43,7 @@ function labHarness(
     findOneBy: jest.fn(async ({ id }: { id: string }) => (id === 'step' ? step : prerequisite)),
     findOne: jest.fn(async () => step),
     count: jest.fn(async () => 0),
+    update: jest.fn(async () => ({ affected: 0 })),
     save: jest.fn(async () => step),
   };
   const builder: any = { setLock: () => builder, where: () => builder, getOne: async () => visit };
@@ -109,6 +111,19 @@ describe('diagnostic record safeguards', () => {
     expect(h.results.save).not.toHaveBeenCalled();
   });
 
+  it('keeps the service snapshot and waits for outstanding tests', async () => {
+    const h = labHarness({ serviceCode: 'LAB_CBC', serviceName: 'Công thức máu' });
+    h.steps.count.mockResolvedValue(1);
+    const reply = await h.service.submitResult('step', { findings: 'Kết quả' }, 'tech');
+    expect(reply.autoRecallTriggered).toBe(false);
+    expect(h.results.save).toHaveBeenCalledWith(
+      expect.objectContaining({ serviceName: 'Công thức máu', stepId: 'step' }),
+    );
+    expect(h.steps.update).toHaveBeenCalledWith(
+      { visitId: 'visit', prerequisiteStepId: 'step', isReExam: false, status: StepStatus.PENDING },
+      { status: StepStatus.WAITING },
+    );
+  });
   it('submits an open step and recalls the patient after the final result', async () => {
     const h = labHarness();
     const response = await h.service.submitResult('step', { findings: 'Kết quả' }, 'tech');
@@ -144,13 +159,20 @@ describe('diagnostic record safeguards', () => {
         {
           find: async () => [
             { code: 'P.105', isActive: true },
-            { code: 'P.201', isActive: true },
+            { code: 'P.201', isActive: true, roomType: 'LABORATORY' },
           ],
         },
       ],
       [TriageRule, { find: async () => [] }],
       [ParaclinicalResult, { createQueryBuilder: () => resultsBuilder }],
     ]);
+    const catalogQuery = {
+      innerJoinAndSelect: () => catalogQuery,
+      where: () => catalogQuery,
+      setLock: () => catalogQuery,
+      getMany: async () => [],
+    };
+    repositories.set(DiagnosticService, { createQueryBuilder: () => catalogQuery });
     const manager = { getRepository: (entity: unknown) => repositories.get(entity) };
     const service = new TriageDagService(
       { manager: { transaction: async (callback: any) => callback(manager) } } as any,
@@ -158,6 +180,7 @@ describe('diagnostic record safeguards', () => {
       {} as any,
       {} as any,
       {} as any,
+      { create: async () => undefined } as never,
     );
     await expect(
       service.processClinicalOrders('visit', 'doctor', { orders: ['P.201'] }),

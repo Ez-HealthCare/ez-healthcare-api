@@ -69,6 +69,8 @@ export class ParaclinicalService {
       const lab = caller?.role === Role.LAB_TECHNICIAN;
       return {
         stepId: step.id,
+        serviceCode: step.serviceCode,
+        serviceName: step.serviceName,
         createdAt: step.createdAt,
         updatedAt: step.updatedAt,
         prerequisiteStepId: step.prerequisiteStepId,
@@ -241,12 +243,21 @@ export class ParaclinicalService {
         ...input,
         stepId,
         technicianId,
-        serviceName: step.department.name,
+        serviceName: step.serviceName ?? step.department.name,
         approvedAt: new Date(),
       });
       const saved = await results.save(result);
       step.status = StepStatus.COMPLETED;
       await repo.save(step);
+      await repo.update(
+        {
+          visitId: step.visitId,
+          prerequisiteStepId: step.id,
+          isReExam: false,
+          status: StepStatus.PENDING,
+        },
+        { status: StepStatus.WAITING },
+      );
       const response = await this.submissionResponse(manager, step, saved, false);
       if (response.remainingDiagnosticSteps === 0) {
         visit.status = VisitStatus.RE_EXAM_CALLING;
@@ -277,11 +288,13 @@ export class ParaclinicalService {
         {
           userId: visit.patientId,
           visitId: visit.id,
-          type: 'LAB_RESULT_READY',
-          title: 'Đã có kết quả xét nghiệm',
+          type: response.autoRecallTriggered ? 'RE_EXAM_READY' : 'LAB_RESULT_READY',
+          title: response.autoRecallTriggered
+            ? 'Mời quay lại phòng khám'
+            : 'Đã có thêm kết quả xét nghiệm',
           message: response.autoRecallTriggered
             ? 'Đã đủ kết quả xét nghiệm. Vui lòng quay lại phòng khám và theo dõi hướng dẫn của bác sĩ.'
-            : 'Một kết quả đã hoàn tất. Vui lòng tiếp tục thực hiện các chỉ định còn lại.',
+            : `Còn ${response.remainingDiagnosticSteps} chỉ định chưa hoàn tất. Xem hành trình để biết bước tiếp theo.`,
           metadata: {
             stepId: step.id,
             remainingDiagnosticSteps: response.remainingDiagnosticSteps,

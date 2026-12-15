@@ -26,6 +26,8 @@ import { DoctorSchedule } from '../department/entities/doctor-schedule.entity';
 import { SystemConfig } from './entities/system-config.entity';
 import { User } from '../database/entities/user.entity';
 import { AuthSession } from '../auth/entities/auth-session.entity';
+import { NewDiagnosticDto, EditDiagnosticDto } from './dto/diagnostic-service.dto';
+import { DiagnosticService } from '../department/entities/diagnostic-service.entity';
 import { AuditLog } from '../common/entities/audit-log.entity';
 import { TriageRule } from '../triage/entities/triage-rule.entity';
 import { Visit } from '../visit/entities/visit.entity';
@@ -261,6 +263,69 @@ export class AdminService {
   // DEPARTMENT MANAGEMENT
   // ---------------------------------------------------------
 
+  listDiagnostics() {
+    return this.departmentRepository.manager
+      .getRepository(DiagnosticService)
+      .find({ relations: { department: true }, order: { code: 'ASC' } });
+  }
+  async saveDiagnostic(dto: NewDiagnosticDto | EditDiagnosticDto, actor: Actor, id?: string) {
+    try {
+      return await this.departmentRepository.manager.transaction(async (manager) => {
+        const repo = manager.getRepository(DiagnosticService);
+        const old = id
+          ? await repo.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } })
+          : null;
+        if (id && !old) throw new NotFoundException('Dịch vụ không tồn tại.');
+        if (old && (!('revision' in dto) || old.revision !== dto.revision))
+          throw new ConflictException('Dịch vụ đã thay đổi. Hãy tải lại danh sách.');
+        const active = 'isActive' in dto ? dto.isActive : true;
+        if (active || old?.departmentId !== dto.departmentId) {
+          const room = await manager
+            .getRepository(Department)
+            .findOne({ where: { id: dto.departmentId }, lock: { mode: 'pessimistic_read' } });
+          if (!room || room.roomType !== 'LABORATORY' || !room.isActive || room.archivedAt)
+            throw new ConflictException('Chọn phòng CLS đang hoạt động.');
+        }
+        if (
+          old &&
+          old.departmentId !== dto.departmentId &&
+          ['LAB_US_ABD', 'LAB_URINE', 'LAB_XR_CHEST'].includes(old.code)
+        )
+          throw new ConflictException('Dịch vụ gắn với quy tắc phân luồng, không thể đổi phòng.');
+        const saved = await repo.save(
+          repo.create({
+            ...old,
+            code: old?.code ?? (dto as NewDiagnosticDto).code,
+            name: dto.name,
+            departmentId: dto.departmentId,
+            isActive: active,
+          }),
+        );
+        await this.audit.log(
+          {
+            actorId: actor.id,
+            actorRole: actor.role,
+            action: old ? 'UPDATE_DIAGNOSTIC_SERVICE' : 'CREATE_DIAGNOSTIC_SERVICE',
+            targetEntityType: 'DiagnosticService',
+            targetEntityId: saved.id,
+            metadata: {
+              code: saved.code,
+              name: saved.name,
+              departmentId: saved.departmentId,
+              isActive: saved.isActive,
+              revision: saved.revision,
+            },
+          },
+          manager,
+        );
+        return saved;
+      });
+    } catch (e) {
+      if ((e as { code?: string }).code === '23505')
+        throw new ConflictException('Mã đã tồn tại hoặc tên dịch vụ trùng trong phòng này.');
+      throw e;
+    }
+  }
   async listDepartments(archived = false) {
     return await this.departmentRepository.find({
       where: { archivedAt: archived ? Not(IsNull()) : IsNull() },

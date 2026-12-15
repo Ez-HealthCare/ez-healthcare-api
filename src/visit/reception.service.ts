@@ -363,6 +363,7 @@ export class ReceptionService {
     return {
       visitId: visit.id,
       ...this.receptionTicketDetails(ticket.kind === QueueTicketKind.HALL ? ticket : undefined),
+      triageStartedAt: visit.triageStartedAt,
       ...(receptionEta && { receptionEta }),
       ...(stageEta && { stageEta }),
       hallTicketNumber: visit.hallTicketNumber,
@@ -491,6 +492,16 @@ export class ReceptionService {
       visit.intakeCompletedAt = null as unknown as Date;
       if (!this.config.downstreamEta) {
         visit.triageStartedAt = new Date();
+        await this.notifications.create(
+          {
+            userId: visit.patientId,
+            visitId: id,
+            type: 'TRIAGE_STARTED',
+            title: 'Điều dưỡng bắt đầu sàng lọc',
+            message: 'Vui lòng làm theo hướng dẫn của Điều dưỡng tại khu sàng lọc.',
+          },
+          manager,
+        );
         await this.audit.log(
           {
             action: 'START_TRIAGE',
@@ -539,6 +550,16 @@ export class ReceptionService {
         );
       }
       visit.triageStartedAt = new Date();
+      await this.notifications.create(
+        {
+          userId: visit.patientId,
+          visitId: id,
+          type: 'TRIAGE_STARTED',
+          title: 'Điều dưỡng bắt đầu sàng lọc',
+          message: 'Vui lòng làm theo hướng dẫn của Điều dưỡng tại khu sàng lọc.',
+        },
+        manager,
+      );
       await this.audit.log(
         {
           action: 'START_TRIAGE',
@@ -989,6 +1010,8 @@ export class ReceptionService {
         userId: visit.patientId,
         visitId: visit.id,
         type: 'HALL_TICKET_CALLED',
+        eventKey: `${ticket.id}:${ticket.callAttempts}`,
+        metadata: { deskCode: ticket.receptionDeskCode, attempt: ticket.callAttempts },
         title: 'Mời đến quầy tiếp nhận',
         message: `Mời số ${visit.hallTicketNumber} đến ${desk ? `Quầy tiếp đón ${desk.deskCode}` : 'quầy tiếp nhận'}.`,
       },
@@ -1078,6 +1101,17 @@ export class ReceptionService {
       }
       ticket.status = QueueTicketStatus.PAUSED;
       ticket.reissueReason = dto.reason.trim();
+      await this.notifications.create(
+        {
+          userId: visit.patientId,
+          visitId: id,
+          type: 'HALL_PAUSED',
+          eventKey: `${ticket.id}:${ticket.queuedAt?.toISOString()}:${ticket.callAttempts}`,
+          title: 'Tạm hoãn tiếp nhận',
+          message: 'Vui lòng liên hệ quầy tiếp đón để được hỗ trợ.',
+        },
+        manager,
+      );
       await manager.getRepository(QueueTicket).save(ticket);
       await this.audit.log(
         {
@@ -1138,6 +1172,8 @@ export class ReceptionService {
             userId: visit.patientId,
             visitId: visit.id,
             type: 'HALL_TICKET_CALLED',
+            eventKey: `${ticket.id}:${ticket.callAttempts}`,
+            metadata: { deskCode: ticket.receptionDeskCode, attempt: ticket.callAttempts },
             title: 'Mời đến quầy tiếp nhận',
             message: `Mời lại số ${visit.hallTicketNumber} đến ${ticket.receptionDeskCode ? `Quầy tiếp đón ${ticket.receptionDeskCode}` : 'quầy tiếp nhận'}.`,
           },
@@ -1187,6 +1223,18 @@ export class ReceptionService {
         );
       }
       await this.completeDeskVerification(manager, hallTicket, actor);
+      await this.notifications.create(
+        {
+          userId: visit.patientId,
+          visitId: id,
+          type: dto.nationalIdVerified ? 'RECEPTION_VERIFIED' : 'VISIT_CANCELLED',
+          title: dto.nationalIdVerified ? 'Đã xác minh thông tin' : 'Lượt tiếp nhận đã hủy',
+          message: dto.nationalIdVerified
+            ? 'Vui lòng đến khu sàng lọc và xác nhận khi đã đến.'
+            : 'Vui lòng liên hệ quầy tiếp đón để được hỗ trợ.',
+        },
+        manager,
+      );
       const patient = await manager.getRepository(User).findOne({ where: { id: visit.patientId } });
       if (!patient) throw new NotFoundException('Patient not found.');
       const targetStatus = dto.nationalIdVerified
@@ -1263,6 +1311,16 @@ export class ReceptionService {
         );
       }
       await this.completeDeskVerification(manager, hallTicket, actor);
+      await this.notifications.create(
+        {
+          userId: visit.patientId,
+          visitId: id,
+          type: 'VISIT_CANCELLED',
+          title: 'Lượt tiếp nhận đã hủy',
+          message: 'Vui lòng liên hệ quầy tiếp đón để được hỗ trợ.',
+        },
+        manager,
+      );
       assertTransition(visit.status, VisitStatus.CANCELLED);
       visit.status = VisitStatus.CANCELLED;
       visit.receptionistId = actor.id;
@@ -1624,6 +1682,7 @@ export class ReceptionService {
         userId: visit.patientId,
         visitId: visit.id,
         type: 'CLINIC_ASSIGNED',
+        eventKey: visit.clinicTicketNumber,
         title: 'Đã phân phòng khám',
         message: `${department.name}: số khám ${visit.clinicTicketNumber}.`,
       },
@@ -1644,6 +1703,7 @@ export class ReceptionService {
             userId: schedule.doctorId,
             visitId: visit.id,
             type: 'ROOM_QUEUE_UPDATED',
+            eventKey: visit.clinicTicketNumber,
             title: 'Hàng đợi phòng khám cập nhật',
             message: `${visit.clinicTicketNumber} đã được phân vào ${department.code}.`,
           },

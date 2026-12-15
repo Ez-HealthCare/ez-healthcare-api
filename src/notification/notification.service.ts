@@ -4,6 +4,28 @@ import { EntityManager, Repository } from 'typeorm';
 import { Notification } from './notification.entity';
 import type { NotificationPageQueryDto } from './dto/notification-page-query.dto';
 
+export const notificationLevels = {
+  HALL_TICKET_ISSUED: 'info',
+  HALL_TICKET_CALLED: 'call',
+  HALL_PAUSED: 'warning',
+  TICKET_REISSUED: 'info',
+  RECEPTION_VERIFIED: 'action',
+  VISIT_CANCELLED: 'warning',
+  TRIAGE_STARTED: 'action',
+  CLINIC_ASSIGNED: 'action',
+  CLINIC_TRANSFERRED: 'action',
+  ROOM_QUEUE_UPDATED: 'info',
+  PATIENT_CALLED: 'call',
+  TEMPORARILY_ABSENT: 'warning',
+  PATIENT_RETURN_REPORTED: 'action',
+  VISIT_REQUEUED: 'action',
+  LAB_ORDERED: 'action',
+  LAB_STARTED: 'info',
+  LAB_RESULT_READY: 'info',
+  LAB_CRITICAL_RESULT: 'warning',
+  RE_EXAM_READY: 'call',
+  VISIT_COMPLETED: 'info',
+} as const;
 @Injectable()
 export class NotificationService {
   constructor(
@@ -12,8 +34,10 @@ export class NotificationService {
   ) {}
 
   create(
-    data: Pick<Notification, 'userId' | 'type' | 'title' | 'message'> &
-      Partial<Pick<Notification, 'visitId' | 'metadata'>>,
+    data: Pick<Notification, 'userId' | 'visitId' | 'title' | 'message'> & {
+      type: keyof typeof notificationLevels;
+      eventKey?: string;
+    } & Partial<Pick<Notification, 'metadata'>>,
     manager?: EntityManager,
   ) {
     for (const [field, max] of [
@@ -31,7 +55,19 @@ export class NotificationService {
     )
       throw new BadRequestException('Metadata thông báo phải là đối tượng JSON.');
     const repo = manager ? manager.getRepository(Notification) : this.notifications;
-    return repo.save(repo.create(data));
+    const { eventKey, ...fields } = data;
+    const key = eventKey ?? data.metadata?.stepId ?? data.visitId;
+    if (!data.visitId || typeof key !== 'string' || !key.trim() || key.length > 256)
+      throw new BadRequestException('Thiếu mã sự kiện thông báo.');
+    const metadata = { ...data.metadata, eventKey: key, level: notificationLevels[data.type] };
+    // A unique index arbitrates concurrent deliveries without changing read_at.
+    return repo
+      .createQueryBuilder()
+      .insert()
+      .into(Notification)
+      .values({ ...fields, metadata })
+      .orIgnore()
+      .execute();
   }
 
   list(userId: string) {

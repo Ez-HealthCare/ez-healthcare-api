@@ -80,6 +80,7 @@ export interface VisitDossierDto {
   initialDepartment?: DepartmentSummaryDto;
   currentDepartment?: DepartmentSummaryDto;
   vital?: VitalSummaryDto;
+  order?: { workingDiagnosis?: string; doctorNotes?: string };
   steps?: StepSummaryDto[];
   prescription?: PrescriptionSummaryDto;
 }
@@ -105,6 +106,8 @@ export interface VitalSummaryDto {
 }
 
 export interface StepSummaryDto {
+  serviceCode?: string;
+  serviceName?: string;
   stepId: string;
   sequenceOrder: number;
   status: string;
@@ -219,6 +222,8 @@ export function toVitalSummary(vital: any): VitalSummaryDto | undefined {
 export function toStepSummary(step: any): StepSummaryDto {
   return {
     stepId: step.id,
+    serviceCode: step.serviceCode ?? undefined,
+    serviceName: step.serviceName ?? undefined,
     sequenceOrder: step.sequenceOrder,
     status: step.status,
     isReExam: step.isReExam,
@@ -298,6 +303,9 @@ export function toVisitDossier(
     initialDepartment: toDepartmentSummary(visit.initialDepartment),
     currentDepartment: toDepartmentSummary(visit.currentDepartment),
     vital: toVitalSummary(visit.vital),
+    order: visit.order
+      ? { workingDiagnosis: visit.order.workingDiagnosis, doctorNotes: visit.order.doctorNotes }
+      : undefined,
     steps: visit.steps?.map((step: any) => ({
       ...toStepSummary(step),
       // Older concluded visits may predate re-exam step synchronization.

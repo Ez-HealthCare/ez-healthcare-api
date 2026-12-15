@@ -392,10 +392,11 @@ export class ClinicQueueService {
         {
           userId: visit.patientId,
           visitId: visit.id,
+          eventKey: `${ticket.id}:${ticket.queuedAt?.toISOString()}:${ticket.callAttempts}`,
           type: absent ? 'TEMPORARILY_ABSENT' : 'PATIENT_CALLED',
           title: absent ? 'Tạm vắng' : 'Đến lượt khám',
           message: absent
-            ? `Bạn đã vắng mặt sau ${ticket.callAttempts} lần gọi. Vui lòng liên hệ lễ tân.`
+            ? `Bạn đã vắng mặt sau ${ticket.callAttempts} lần gọi. Khi quay lại, hãy báo có mặt trên trang chủ.`
             : `Mời số ${visit.clinicTicketNumber} vào phòng khám.`,
         },
         manager,
@@ -446,7 +447,10 @@ export class ClinicQueueService {
       if (visit.status === VisitStatus.RE_EXAM_CALLING) {
         await manager
           .getRepository(VisitStep)
-          .update({ visitId: id, isReExam: true }, { status: StepStatus.IN_PROGRESS });
+          .update(
+            { visitId: id, isReExam: true, status: In([StepStatus.PENDING, StepStatus.WAITING]) },
+            { status: StepStatus.IN_PROGRESS },
+          );
       }
       visit.status = VisitStatus.IN_EXAMINATION;
       visit.clinicStartedAt = new Date();
@@ -505,6 +509,7 @@ export class ClinicQueueService {
               userId: doctorId,
               visitId: id,
               type: 'PATIENT_RETURN_REPORTED',
+              eventKey: visit.returnReportedAt.toISOString(),
               title: 'Người bệnh báo đã quay lại',
               message:
                 'Số ' +
@@ -561,6 +566,7 @@ export class ClinicQueueService {
           userId: visit.patientId,
           visitId: id,
           type: 'VISIT_REQUEUED',
+          eventKey: `${ticket.id}:${ticket.queuedAt.toISOString()}`,
           title: 'Đã đưa lại vào hàng đợi',
           message: `Số ${visit.clinicTicketNumber} đã được đưa về cuối hàng đợi.`,
           metadata: { reason: dto.reason },
@@ -663,8 +669,9 @@ export class ClinicQueueService {
           {
             userId: visit.patientId,
             visitId: id,
-            type: 'CLINIC_ASSIGNED',
-            title: 'Đã phân phòng khám',
+            type: 'CLINIC_TRANSFERRED',
+            eventKey: ticket.id,
+            title: 'Đã chuyển phòng khám',
             message: `${target.name}: số khám ${displayNumber}.`,
           },
           manager,

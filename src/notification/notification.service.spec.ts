@@ -103,3 +103,27 @@ describe('notification cursor pages', () => {
     expect(dto.filter).toBe('all');
   });
 });
+
+test('event identity preserves separate calls and lab result steps', async () => {
+  const writes: unknown[] = [];
+  const builder = {
+    insert: () => builder,
+    into: () => builder,
+    values: (v: unknown) => {
+      writes.push(v);
+      return builder;
+    },
+    orIgnore: () => builder,
+    execute: async () => ({}),
+  };
+  const svc = new NotificationService({ createQueryBuilder: () => builder } as never);
+  const base = { userId: 'patient', visitId: 'visit', title: 'Title', message: 'Message' };
+  for (const eventKey of ['ticket:1', 'ticket:2'])
+    await svc.create({ ...base, type: 'PATIENT_CALLED', eventKey });
+  await svc.create({ ...base, type: 'LAB_RESULT_READY', metadata: { stepId: 'step-1' } });
+  expect(writes).toEqual([
+    expect.objectContaining({ metadata: { level: 'call', eventKey: 'ticket:1' } }),
+    expect.objectContaining({ metadata: { level: 'call', eventKey: 'ticket:2' } }),
+    expect.objectContaining({ metadata: { level: 'info', stepId: 'step-1', eventKey: 'step-1' } }),
+  ]);
+});
