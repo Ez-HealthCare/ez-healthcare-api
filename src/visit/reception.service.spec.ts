@@ -158,7 +158,7 @@ it('N01: loads triage visits independently of completed hall tickets, with prior
   expect(visitRepo.find).toHaveBeenCalledWith({
     where: { status: VisitStatus.TRIAGE_PENDING, createdAt: expect.anything() },
     relations: { patient: true, vital: true, currentDepartment: true },
-    order: { isPriority: 'DESC', createdAt: 'ASC' },
+    order: { isPriority: 'DESC', createdAt: 'ASC', id: 'ASC' },
   });
   expect(Reflect.getMetadata(ROLES_KEY, VisitController.prototype.getTriageQueue)).toEqual([
     Role.NURSE,
@@ -476,3 +476,120 @@ it.each([
     if (expected) expect(result.status).toBe(VisitStatus.EMERGENCY_DISPATCHED);
   },
 );
+
+it.each([
+  [0, null, 'NO_DESK'],
+  [1, 21, undefined],
+  [2, 7, undefined],
+])('uses only the %i assigned active nurse desks', async (count, minutes, reason) => {
+  const { service, visit, visitRepo } = setup();
+  const runtime = service as any;
+  runtime.config.downstreamEta = { triageCounters: 99, triageMinutes: 7 };
+  const now = Date.now();
+  const rows = ['005', '007', '003', '008'].map((id, i) => ({
+    ...visit,
+    id,
+    triageStartedAt: null,
+    triageArrivedAt: new Date(now - 5000 + i * 1000),
+  }));
+  runtime.visits.manager.query = async () =>
+    Array.from({ length: Number(count) }, (_, i) => ({
+      id: 'desk' + i,
+      nurse_id: 'n' + i,
+      point_id: 'p' + i,
+    }));
+  visitRepo.find.mockResolvedValue([
+    { ...visit, triageDeskShiftId: 'desk0', triageStartedAt: new Date(now) },
+    ...rows,
+  ] as any);
+  const eta = await runtime.getStageEta(rows[2], '2026-10-28');
+  expect(eta).toMatchObject({
+    waitingAhead: 2,
+    reason,
+    estimatedStartAt: minutes === null ? null : new Date(now + Number(minutes) * 60000),
+  });
+});
+it('rejects skipping a waiting patient at an assigned desk', async () => {
+  const { service, visit, visitRepo } = setup();
+  (service as any).config.downstreamEta = { triageMinutes: 7 };
+  Object.assign(visit, { triageStartedAt: null, triageArrivedAt: new Date() });
+  visitRepo.find.mockResolvedValue([
+    visit,
+    { ...visit, id: 'first', triageArrivedAt: new Date(Date.now() - 1000) },
+  ] as any);
+  await expect(service.startTriage(visit.id, actor)).rejects.toMatchObject({ status: 409 });
+});
+it('serializes two starts on one desk and refuses the second until handoff', async () => {
+  const { service, visit, queue, visitRepo } = setup();
+  const runtime = service as any;
+  runtime.config.downstreamEta = { triageMinutes: 7 };
+  const rows = ['a', 'b'].map((id, i) => ({
+    ...visit,
+    id,
+    triageStartedAt: null,
+    triageArrivedAt: new Date(Date.now() - 2000 + i * 1000),
+  }));
+  visitRepo.find.mockResolvedValue(rows as any);
+  Object.assign(queue, {
+    lockVisit: async (_: unknown, id: string) => rows.find((r) => r.id === id),
+  });
+  const manager = runtime.visits.manager;
+  const query = manager.query;
+  let tail = Promise.resolve();
+  manager.query = async (sql: string) => {
+    if (sql.includes('SELECT id FROM visits')) return rows.filter((row) => row.triageStartedAt);
+    return query(sql);
+  };
+  // Simulate the transaction-scoped Postgres advisory lock, including release on rollback.
+  queue.transaction = async (callback: any) => {
+    let release = () => {};
+    const tx = {
+      ...manager,
+      query: async (sql: string) => {
+        if (sql.includes('triage-ready-queue')) {
+          const prev = tail;
+          tail = new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          await prev;
+        }
+        return manager.query(sql);
+      },
+    };
+    try {
+      return await callback(tx);
+    } finally {
+      release();
+    }
+  };
+  const results = await Promise.allSettled(rows.map((row) => service.startTriage(row.id, actor)));
+  expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected']);
+  expect(rows[1].triageStartedAt).toBeNull();
+});
+
+it('blocks a second call at a busy reception desk and rejects skipping the first ticket', async () => {
+  const { service, queue } = setup();
+  const runtime = service as any;
+  runtime.config.receptionDeskShiftsEnabled = true;
+  runtime.requireDesk = async () => ({
+    deskCode: '01',
+    shiftDate: '2026-10-28',
+    acceptingCalls: true,
+  });
+  runtime.findNextHallTicket = async () => ({ visitId: 'head' });
+  runtime.tickets.findOneBy = async () => ({ visitId: 'busy', verificationStartedAt: new Date() });
+  Object.assign(queue, { expireDueTickets: async () => {} });
+  const staff = { id: 'staff', role: Role.RECEPTIONIST };
+  await expect(service.callHallTicket('later', staff)).rejects.toMatchObject({
+    status: 409,
+    response: { code: 'VISIT_STATE_CONFLICT' },
+  });
+  await expect(service.callHallTicket('head', staff)).rejects.toMatchObject({
+    status: 409,
+    response: { code: 'RECEPTION_DESK_BUSY' },
+  });
+  await expect(service.callNextHallTicket(staff)).rejects.toMatchObject({
+    status: 409,
+    response: { code: 'RECEPTION_DESK_BUSY' },
+  });
+});

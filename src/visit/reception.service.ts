@@ -491,6 +491,16 @@ export class ReceptionService {
       }
       visit.intakeCompletedAt = null as unknown as Date;
       if (!this.config.downstreamEta) {
+        const queue = await manager.getRepository(Visit).find({
+          where: { status: VisitStatus.TRIAGE_PENDING },
+          relations: { vital: true },
+          order: { isPriority: 'DESC', createdAt: 'ASC', id: 'ASC' },
+        });
+        if (
+          queue.find((row) => isNurseVisitToday(row) && !row.triageStartedAt && !isIntakeReady(row))
+            ?.id !== id
+        )
+          throw clinicalConflict('VISIT_STATE_CONFLICT', 'Hãy nhận người bệnh đầu hàng sàng lọc.');
         visit.triageStartedAt = new Date();
         await this.notifications.create(
           {
@@ -519,7 +529,7 @@ export class ReceptionService {
       if (!visit.triageArrivedAt) {
         throw clinicalConflict('VISIT_STATE_CONFLICT', 'Confirm arrival before starting triage.');
       }
-      await manager.query("SELECT pg_advisory_xact_lock(hashtext('triage-ready-queue'))");
+      // claimTriagePoint already holds the queue lock until this transaction ends.
       const rows = await manager.getRepository(Visit).find({
         where: { status: VisitStatus.TRIAGE_PENDING, triageArrivedAt: Not(IsNull()) },
         relations: { vital: true },
@@ -546,7 +556,7 @@ export class ReceptionService {
       if (next?.id !== id) {
         throw clinicalConflict(
           'VISIT_STATE_CONFLICT',
-          'Start triage with the next eligible patient.',
+          'Hãy nhận người bệnh đủ điều kiện đầu hàng sàng lọc.',
         );
       }
       visit.triageStartedAt = new Date();
@@ -587,14 +597,21 @@ export class ReceptionService {
     const now = new Date();
     const status =
       triage && visit.triageStartedAt ? 'in-service' : readyAt ? 'waiting' : 'travelling';
-    const result = { station, status, estimatedStartAt: null as Date | null, calculatedAt: now };
+    const result = {
+      station,
+      status,
+      estimatedStartAt: null as Date | null,
+      calculatedAt: now,
+      waitingAhead: undefined as number | undefined,
+      reason: undefined as 'CLOSED' | 'NO_DESK' | 'DELAYED' | 'SHIFT_LIMIT' | undefined,
+    };
     if (status !== 'waiting') return result;
 
     const localTime = new Date(now.getTime() + VN_OFFSET_MS).toISOString();
     const localClock = localTime.slice(11, 16);
     const windows = this.config.queueIssuanceWindows;
     const window = windows.find(({ start, end }) => localClock >= start && localClock < end);
-    if (!window || localTime.slice(0, 10) !== businessDate) return result;
+    if (!window || localTime.slice(0, 10) !== businessDate) return { ...result, reason: 'CLOSED' };
     const midnight = Date.parse(businessDate + 'T00:00:00Z') - VN_OFFSET_MS;
     const [hours, minutes] = window.end.split(':').map(Number);
     let closesAt = new Date(midnight + (hours * 60 + minutes) * 60_000);
@@ -608,29 +625,34 @@ export class ReceptionService {
     const arrivedAt = (row: Visit) => (triage ? row.triageArrivedAt : row.clinicArrivedAt);
     if (triage) {
       const rows = await this.visits.find({
-        where: {
-          status: VisitStatus.TRIAGE_PENDING,
-          intakeCompletedAt: IsNull(),
-          triageArrivedAt: Not(IsNull()),
-        },
+        where: { status: VisitStatus.TRIAGE_PENDING, triageArrivedAt: Not(IsNull()) },
+        relations: { triageDeskShift: true, vital: true },
       });
-      const activeDesks = await activeTriageShifts(this.visits.manager, now);
-      const activeIds = new Set(activeDesks.map((s: { id: string }) => s.id));
-      counters = activeDesks.length;
-      if (!counters) return result;
+      const desks: { id: string; point_id: string; nurse_id: string }[] = await activeTriageShifts(
+        this.visits.manager,
+        now,
+      );
       const { shiftEndsAt } = getBusinessTime(now, windows);
-      if (!shiftEndsAt) return result;
+      if (!shiftEndsAt) return { ...result, reason: 'CLOSED' };
       closesAt = new Date(Math.min(closesAt.getTime(), shiftEndsAt.getTime()));
-      starts = rows
-        .filter(
+      counters = desks.length;
+      const held = rows.filter((row) => isNurseVisitToday(row) && row.triageStartedAt);
+      starts = [];
+      for (const desk of desks) {
+        const current = held.find(
           (row) =>
-            isNurseVisitToday(row) &&
-            today(row.triageStartedAt) &&
-            activeIds.has(row.triageDeskShiftId ?? ''),
-        )
-        .map((row) => row.triageStartedAt!);
+            row.triageDeskShiftId === desk.id ||
+            row.triageDeskShift?.pointId === desk.point_id ||
+            row.triageNurseId === desk.nurse_id,
+        );
+        if (current) starts.push(current.triageStartedAt!);
+      }
       waiting = rows.filter(
-        (row) => isNurseVisitToday(row) && !row.triageStartedAt && today(row.triageArrivedAt),
+        (row) =>
+          isNurseVisitToday(row) &&
+          !row.triageStartedAt &&
+          !isIntakeReady(row) &&
+          today(row.triageArrivedAt),
       );
     } else {
       const { shiftType, shiftEndsAt } = getBusinessTime(now, windows);
@@ -685,6 +707,8 @@ export class ReceptionService {
     );
     const ahead = waiting.findIndex((row) => row.id === visit.id);
     if (ahead >= 0 && duration > 0) {
+      result.waitingAhead = ahead;
+      if (!counters) return { ...result, reason: 'NO_DESK' };
       result.estimatedStartAt = estimateReceptionStart(
         now,
         closesAt,
@@ -693,6 +717,11 @@ export class ReceptionService {
         ahead,
         starts,
       );
+      if (!result.estimatedStartAt) {
+        result.reason = starts.some((t) => !t || t.getTime() + duration * 60000 <= now.getTime())
+          ? 'DELAYED'
+          : 'SHIFT_LIMIT';
+      }
     }
     return result;
   }
@@ -826,7 +855,7 @@ export class ReceptionService {
         }),
       },
       relations: { patient: true, vital: true, currentDepartment: true },
-      order: { isPriority: 'DESC', createdAt: 'ASC' },
+      order: { isPriority: 'DESC', createdAt: 'ASC', id: 'ASC' },
     });
     const visits = rows.filter((visit) => isNurseVisitToday(visit));
     const config = this.config.downstreamEta;
@@ -860,6 +889,7 @@ export class ReceptionService {
         next = eligible.find((visit) => !visit.triageStartedAt);
       }
     }
+    if (!config) next = visits.find((row) => !row.triageStartedAt && !isIntakeReady(row));
     return visits.map((visit) => ({
       ...this.queueVisit(visit),
       triageArrival:
@@ -870,7 +900,7 @@ export class ReceptionService {
               ? 'waiting'
               : 'travelling'
           : undefined,
-      canStartTriage: canReceive && (config ? next?.id === visit.id : !visit.triageStartedAt),
+      canStartTriage: canReceive && next?.id === visit.id,
       triageNeedsArrivalConfirmation:
         !!config && !isIntakeReady(visit) && !visit.triageStartedAt && !isReadyToday(visit),
     }));
@@ -968,6 +998,12 @@ export class ReceptionService {
         }
         return this.claimHallTicket(manager, id, actor, desk);
       }
+      await manager.query("SELECT pg_advisory_xact_lock(hashtext('reception-desk-queue'))");
+      await this.queue.expireDueTickets(new Date(), manager);
+      const { businessDate } = getBusinessTime(new Date(), this.config.queueIssuanceWindows);
+      const next = await this.findNextHallTicket(manager.getRepository(QueueTicket), businessDate);
+      if (next?.visitId !== id)
+        throw clinicalConflict('VISIT_STATE_CONFLICT', 'Hãy gọi lượt đủ điều kiện đầu hàng.');
       return this.claimHallTicket(manager, id, actor);
     });
   }
@@ -983,6 +1019,15 @@ export class ReceptionService {
         throw clinicalConflict('RECEPTION_DESK_PAUSED', 'Quầy đang tạm ngừng nhận lượt mới.');
       }
       await this.requireFreeDesk(manager, desk);
+    } else if (
+      await manager
+        .getRepository(QueueTicket)
+        .findOneBy({ kind: QueueTicketKind.HALL, status: QueueTicketStatus.CALLED })
+    ) {
+      throw clinicalConflict(
+        'RECEPTION_DESK_BUSY',
+        'Hoàn tất lượt hiện tại trước khi gọi người tiếp theo.',
+      );
     }
     const visit = await this.queue.lockVisit(manager, id);
     if (visit.status !== VisitStatus.HALL_WAITING) {
@@ -1044,6 +1089,8 @@ export class ReceptionService {
 
   async callNextHallTicket(actor: Actor) {
     return this.receptionTransaction(async (manager) => {
+      if (!this.config.receptionDeskShiftsEnabled)
+        await manager.query("SELECT pg_advisory_xact_lock(hashtext('reception-desk-queue'))");
       await this.queue.expireDueTickets(new Date(), manager);
       const { businessDate } = getBusinessTime(new Date(), this.config.queueIssuanceWindows);
       const desk = this.config.receptionDeskShiftsEnabled

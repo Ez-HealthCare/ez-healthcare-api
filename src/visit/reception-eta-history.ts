@@ -109,7 +109,7 @@ async function forecastWaiting(
     let closesAt = new Date(
       Date.parse(businessDate + 'T00:00:00Z') - VN_OFFSET_MS + (hours * 60 + minutes) * 60_000,
     );
-    let counterCount = settings.counterCount;
+    let counterCount = 1; // Without assigned shifts all calls share a single queue lock and desk.
     let busySince = hall
       .filter((entry) => entry.status === QueueTicketStatus.CALLED)
       .map((entry) => entry.lastCalledAt);
