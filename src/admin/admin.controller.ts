@@ -1,3 +1,4 @@
+import { ReceptionShiftQueryDto } from './dto/reception-shift-query.dto';
 import {
   Body,
   DefaultValuePipe,
@@ -17,6 +18,8 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { AdminService } from './admin.service';
+import { NewDiagnosticDto, EditDiagnosticDto } from './dto/diagnostic-service.dto';
+import { ParseUUIDPipe } from '@nestjs/common';
 import { CreateDepartmentDto } from './dto/create-department.dto';
 import { UpdateDepartmentDto } from './dto/update-department.dto';
 import { CreateScheduleDto } from './dto/create-schedule.dto';
@@ -116,6 +119,23 @@ export class AdminController {
   // DEPARTMENT MANAGEMENT
   // ---------------------------------------------------------
 
+  @Get('diagnostic-services')
+  listDiagnostics() {
+    return this.adminService.listDiagnostics();
+  }
+  @Post('diagnostic-services')
+  addDiagnostic(@Body() dto: NewDiagnosticDto, @Request() req: any) {
+    return this.adminService.saveDiagnostic(dto, req.user);
+  }
+  @Put('diagnostic-services/:id')
+  editDiagnostic(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: EditDiagnosticDto,
+    @Request() req: any,
+  ) {
+    return this.adminService.saveDiagnostic(dto, req.user, id);
+  }
+
   @Get('departments')
   @ApiOperation({ summary: 'Admin: retrieve all clinic and lab departments' })
   @ApiResponse({ status: 200, description: 'List of all departments' })
@@ -201,10 +221,14 @@ export class AdminController {
 
   @Get('reception-shifts')
   @ApiOperation({ summary: 'Admin: list reception desk assignments' })
-  @ApiQuery({ name: 'businessDate', required: false, description: 'YYYY-MM-DD' })
+  @ApiQuery({
+    name: 'shiftDate',
+    required: false,
+    description: 'Ngày phân ca tại viện, YYYY-MM-DD',
+  })
   @ApiResponse({ status: 200, description: 'List of reception shifts' })
-  async listReceptionShifts(@Query('businessDate') businessDate?: string) {
-    return this.adminService.listReceptionShifts(businessDate);
+  async listReceptionShifts(@Query() query: ReceptionShiftQueryDto) {
+    return this.adminService.listReceptionShifts(query.shiftDate);
   }
 
   @Post('reception-shifts')
@@ -322,7 +346,7 @@ export class AdminController {
   }
 
   @Get('reports/triage-risk')
-  @ApiOperation({ summary: 'Admin: NEWS2 risk breakdown and emergency red-flag prevalence' })
+  @ApiOperation({ summary: 'Admin: recorded emergency red-flag prevalence' })
   @ApiResponse({ status: 200, description: 'Triage vital risk distributions' })
   async getTriageRiskReport(@Query() query: AdminReportsQueryDto) {
     return this.adminService.getTriageRiskReport(query);

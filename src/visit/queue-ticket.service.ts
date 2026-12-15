@@ -1,3 +1,5 @@
+import { isPatientProfileComplete } from '../common/dto/response.dto';
+import { captureClinicalSnapshot } from './clinical-snapshot';
 import { refreshReceptionEtaHistory } from './reception-eta-history';
 import { createHash } from 'crypto';
 import {
@@ -87,18 +89,25 @@ export class QueueTicketService {
 
   async expireDueTickets(now = new Date(), manager?: EntityManager): Promise<number> {
     const repo = manager?.getRepository(QueueTicket) ?? this.tickets;
+    const { businessDate } = getBusinessTime(now, this.config.queueIssuanceWindows);
     const result = await repo
       .createQueryBuilder()
       .update(QueueTicket)
       .set({
         status: QueueTicketStatus.EXPIRED,
         receptionReleasedAt: () =>
-          "CASE WHEN kind = 'HALL' AND status = 'CALLED' AND reception_desk_code IS NOT NULL THEN expires_at ELSE reception_released_at END",
+          "CASE WHEN kind = 'HALL' AND status = 'CALLED' AND reception_desk_code IS NOT NULL THEN CASE WHEN verification_started_at IS NOT NULL THEN GREATEST(expires_at, (business_date + 1)::timestamp AT TIME ZONE 'Asia/Ho_Chi_Minh') ELSE expires_at END ELSE reception_released_at END",
       })
       .where('status IN (:...statuses)', {
         statuses: [QueueTicketStatus.ACTIVE, QueueTicketStatus.CALLED, QueueTicketStatus.PAUSED],
       })
       .andWhere('expires_at <= :now', { now })
+      // Closing issuance must not interrupt an owned verification already in progress.
+      // This exception ends at the hospital date boundary, not at the next staff shift.
+      .andWhere(
+        `NOT (kind = 'HALL' AND status = 'CALLED' AND verification_started_at IS NOT NULL AND reception_desk_shift_id IS NOT NULL AND reception_released_at IS NULL AND business_date = :businessDate)`,
+        { businessDate },
+      )
       .execute();
     return result.affected ?? 0;
   }
@@ -296,42 +305,6 @@ export class QueueTicketService {
     throw lastError;
   }
 
-  async runAppointmentCheckIn<T>(
-    idempotencyKey: string,
-    actor: Actor,
-    appointmentId: string,
-    action: (manager: EntityManager) => Promise<T>,
-  ): Promise<T | ReturnType<QueueTicketService['ticketResponse']>> {
-    const operation = QueueTicketOperation.HALL_APPOINTMENT_CHECK_IN;
-    return this.runIdempotent(
-      idempotencyKey,
-      {
-        actor,
-        operation,
-        fingerprint: this.fingerprint({ actorId: actor.id, appointmentId, operation }),
-      },
-      action,
-    );
-  }
-
-  async replayAppointmentCheckIn(
-    idempotencyKey: string,
-    actor: Actor,
-    appointmentId: string,
-    manager: EntityManager,
-  ) {
-    const operation = QueueTicketOperation.HALL_APPOINTMENT_CHECK_IN;
-    return this.replay(
-      idempotencyKey,
-      {
-        actor,
-        operation,
-        fingerprint: this.fingerprint({ actorId: actor.id, appointmentId, operation }),
-      },
-      manager,
-    );
-  }
-
   async issueReceptionHallTicket(
     manager: EntityManager,
     input: ReceptionHallTicketInput,
@@ -366,6 +339,7 @@ export class QueueTicketService {
     const visit = await visitRepo.save(
       visitRepo.create({
         patientId: input.patientId,
+        clinicalSnapshot: captureClinicalSnapshot(patient),
         hallTicketNumber: displayNumber,
         status: VisitStatus.HALL_WAITING,
         receptionistId: input.actor.id,
@@ -425,6 +399,11 @@ export class QueueTicketService {
       if (replayAfterLock) return replayAfterLock;
       const patient = await manager.getRepository(User).findOne({ where: { id: actor.id } });
       if (!patient) throw new NotFoundException('Patient not found.');
+      if (!isPatientProfileComplete(patient))
+        throw clinicalConflict(
+          'INTAKE_INCOMPLETE',
+          'Vui lòng hoàn thiện hồ sơ cá nhân trước khi lấy số tiếp nhận.',
+        );
       const existing = await manager
         .getRepository(QueueTicket)
         .createQueryBuilder('ticket')
@@ -458,6 +437,7 @@ export class QueueTicketService {
       const visit = await visitRepo.save(
         visitRepo.create({
           patientId: actor.id,
+          clinicalSnapshot: captureClinicalSnapshot(patient),
           hallTicketNumber: displayNumber,
           status: VisitStatus.HALL_WAITING,
           isPriority: !!priorityReason,
@@ -710,6 +690,7 @@ export class QueueTicketService {
           userId: visit.patientId,
           visitId: visit.id,
           type: 'TICKET_REISSUED',
+          eventKey: ticket.id,
           title: 'Đã cấp lại số',
           message: `Số cũ ${oldTicket.displayNumber} không còn hiệu lực. Số mới: ${displayNumber}.`,
         },

@@ -1,6 +1,7 @@
 import {
   BUSINESS_TIME_ZONE,
   BUSINESS_WINDOWS,
+  STAFF_SHIFT_WINDOWS,
   VN_OFFSET_MS,
 } from '../common/constants/clinical.constants';
 import { ShiftType } from '../department/enums/shift-type.enum';
@@ -43,18 +44,28 @@ export function getBusinessTime(
     (window) => parts.minutes >= minutes(window.start) && parts.minutes < minutes(window.end),
   );
   const shiftType =
-    parts.minutes >= minutes(windows[0].start) && parts.minutes < minutes(windows[0].end)
-      ? ShiftType.MORNING
-      : windows[1] &&
-          parts.minutes >= minutes(windows[1].start) &&
-          parts.minutes < minutes(windows[1].end)
-        ? ShiftType.AFTERNOON
-        : null;
+    [ShiftType.MORNING, ShiftType.AFTERNOON].find((shift) => {
+      const window = STAFF_SHIFT_WINDOWS[shift];
+      return parts.minutes >= minutes(window.start) && parts.minutes < minutes(window.end);
+    }) ?? null;
   const closeMinutes = minutes(windows.at(-1)!.end);
   const closeHour = Math.floor(closeMinutes / 60);
   const closeMinute = closeMinutes % 60;
   const expiresAt = new Date(
     Date.UTC(parts.year, parts.month - 1, parts.day, closeHour, closeMinute) - VN_OFFSET_MS,
   );
-  return { businessDate: parts.date, isIssuanceOpen, shiftType, expiresAt };
+  const shiftEnd = shiftType ? minutes(STAFF_SHIFT_WINDOWS[shiftType].end) : null;
+  const shiftEndsAt =
+    shiftEnd == null
+      ? null
+      : new Date(
+          Date.UTC(
+            parts.year,
+            parts.month - 1,
+            parts.day,
+            Math.floor(shiftEnd / 60),
+            shiftEnd % 60,
+          ) - VN_OFFSET_MS,
+        );
+  return { businessDate: parts.date, isIssuanceOpen, shiftType, shiftEndsAt, expiresAt };
 }

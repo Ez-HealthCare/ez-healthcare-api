@@ -12,6 +12,7 @@ export class RegisterPatientDto {
   @ApiProperty({ example: 'Patient@123456', description: 'Patient password' })
   @IsNotEmpty()
   @MinLength(6, { message: 'Password must be at least 6 characters' })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   password: string;
 
   @ApiProperty({ example: 'Nguyen Van A', description: 'Patient full name' })

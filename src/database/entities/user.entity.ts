@@ -1,11 +1,17 @@
-import { Column, Entity, Index } from 'typeorm';
+import { Check, Column, Entity } from 'typeorm';
 import { BaseEntity } from './base.entity';
 import { Role } from '../../user/enums/role.enum';
 
 @Entity('users')
+@Check('users_account_origin_check', `account_origin IN ('PATIENT','STAFF','UNVERIFIED')`)
+@Check('ck_users_gender_canonical', `"gender" IS NULL OR "gender" IN ('MALE','FEMALE')`)
+@Check('ck_users_name_present', `length(btrim("name")) > 0`)
+@Check(
+  'ck_users_pregnancy_gender',
+  `NOT "isPregnant" OR ("gender" IS NOT NULL AND "gender" = 'FEMALE')`,
+)
 export class User extends BaseEntity {
   @Column({ type: 'varchar', length: 255, unique: true })
-  @Index('idx_users_email')
   email: string;
 
   @Column({ type: 'varchar', length: 30, nullable: true })
@@ -14,7 +20,7 @@ export class User extends BaseEntity {
   @Column({ type: 'varchar', length: 255, nullable: true, select: false })
   password?: string;
 
-  @Column({ type: 'varchar', length: 255, nullable: true })
+  @Column({ type: 'varchar', length: 255 })
   name: string;
 
   @Column({
@@ -28,7 +34,6 @@ export class User extends BaseEntity {
   accountOrigin: 'PATIENT' | 'STAFF' | 'UNVERIFIED';
 
   @Column({ type: 'varchar', length: 20, unique: true, nullable: true })
-  @Index('idx_users_national_id')
   nationalId?: string;
 
   @Column({ type: 'varchar', length: 30, nullable: true })

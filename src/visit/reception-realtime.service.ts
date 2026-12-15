@@ -27,7 +27,7 @@ const CLINIC_MUTATION =
   /^\/visits\/[^/]+\/(assign-clinic|station-arrival\/clinic|call|start-exam|report-return|requeue|transfer|orders|conclusion)$/;
 
 const POST_MUTATION =
-  /^\/visits\/(hall-ticket|reception\/(walk-in|call-next|desk\/(pause|resume))|[^/]+\/(reissue|emergency-dispatch))$|^\/appointments\/[^/]+\/reception\/check-in$|^\/reception-requests\/reception\/[^/]+\/confirm$/;
+  /^\/visits\/(hall-ticket|reception\/(walk-in|call-next|desk\/(pause|resume))|[^/]+\/(reissue|emergency-dispatch))$/;
 const PUT_MUTATION =
   /^\/visits\/[^/]+\/(reception\/(call|pause|recall|start-verification)|verify|reject-verification)$/;
 
@@ -137,7 +137,9 @@ export class ReceptionRealtimeService implements OnModuleInit, OnModuleDestroy {
       (request.method === 'PUT' && PUT_MUTATION.test(route));
     const changes = request.method === 'POST' || request.method === 'PUT';
     const triage = changes && TRIAGE_MUTATION.test(route);
-    const clinic = changes && CLINIC_MUTATION.test(route);
+    const clinic =
+      changes &&
+      (CLINIC_MUTATION.test(route) || /^\/paraclinical\/[^/]+\/(start|result)$/.test(route));
     if (mutation || triage || clinic) {
       response.once('finish', () => {
         if (response.statusCode < 200 || response.statusCode >= 300) return;

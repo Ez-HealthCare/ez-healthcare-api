@@ -1,6 +1,7 @@
+import { recommendVisitSymptoms } from './keyword-review';
 import { QueueTicketStatus } from './enums/queue-ticket.enum';
 import 'reflect-metadata';
-import { jest } from '@jest/globals';
+import { jest, beforeEach, afterEach } from '@jest/globals';
 import { DoctorSchedule } from '../department/entities/doctor-schedule.entity';
 import { User } from '../database/entities/user.entity';
 import { Department } from '../department/entities/department.entity';
@@ -16,6 +17,12 @@ import { VisitStatus } from './enums/visit-status.enum';
 import { ReceptionService } from './reception.service';
 import { QueueTicketService } from './queue-ticket.service';
 import { VisitController } from './visit.controller';
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  jest.setSystemTime(new Date('2026-10-28T02:00:00Z'));
+});
+afterEach(() => jest.useRealTimers());
 
 const normal = {
   chiefComplaint: 'Headache',
@@ -37,6 +44,7 @@ function setup(departmentCode = 'NO') {
     patient,
     status: VisitStatus.TRIAGE_PENDING,
     triageStartedAt: new Date(),
+    triageNurseId: actor.id,
     receptionistId: 'receptionist',
     hallTicketNumber: 'A-001',
     isPriority: true,
@@ -65,7 +73,10 @@ function setup(departmentCode = 'NO') {
       if (entity === QueueTicket) return ticketRepo;
       if (entity === User) return { save, findOne: async () => patient };
       if (entity === DoctorSchedule)
-        return { findOne: async () => ({ doctorId: 'doctor' }), find: async () => [] };
+        return {
+          findOne: async () => ({ doctorId: 'doctor', maxQuota: 50 }),
+          find: async () => [],
+        };
       if (entity === Department)
         return {
           findOne: async ({ where }: any) =>
@@ -73,8 +84,17 @@ function setup(departmentCode = 'NO') {
         };
       return { find: async () => [] };
     },
-    query: async () => [{ count: 0 }],
+    query: async (sql: string) => {
+      if (sql.includes('FROM nurse_desk_shifts s JOIN service_points'))
+        return [{ id: 'shift', nurse_id: actor.id, point_id: 'point' }];
+      if (sql.includes('SELECT DISTINCT s.point_id')) return [];
+      if (sql.includes('SELECT id FROM users')) return [{ id: actor.id }];
+      if (sql.includes('SELECT nurse_id')) return [{ nurse_id: actor.id }];
+      if (sql.includes('SELECT id FROM visits')) return [];
+      return [{ count: 0 }];
+    },
   };
+  Object.assign(visitRepo, { manager });
   const queue = {
     transaction: async (callback: any) => callback(manager),
     lockVisit: async () => visit,
@@ -138,7 +158,7 @@ it('N01: loads triage visits independently of completed hall tickets, with prior
   expect(visitRepo.find).toHaveBeenCalledWith({
     where: { status: VisitStatus.TRIAGE_PENDING, createdAt: expect.anything() },
     relations: { patient: true, vital: true, currentDepartment: true },
-    order: { isPriority: 'DESC', createdAt: 'ASC' },
+    order: { isPriority: 'DESC', createdAt: 'ASC', id: 'ASC' },
   });
   expect(Reflect.getMetadata(ROLES_KEY, VisitController.prototype.getTriageQueue)).toEqual([
     Role.NURSE,
@@ -172,11 +192,7 @@ it('N02, N03, N05: blocks assignment until intake, then issues a clinic ticket',
   expect(visit.triageNurseId).toBe(actor.id);
 });
 
-it.each([
-  { spo2: 85 },
-  { bloodPressureSystolic: 80 },
-  { respiratoryRate: 25, heartRate: 135, temperature: 39.5 },
-])(
+it.each([{ spo2: 85 }, { bloodPressureSystolic: 80 }])(
   'N04: dispatches critical intake to P.001 and blocks ordinary assignment: %j',
   async (vitals) => {
     const { service, visit } = setup();
@@ -231,7 +247,7 @@ it.each([
     spo2: 97,
     respiratoryRate: 18,
   },
-])('N07: F.A.S.T dispatches to STAT P.001 even with low NEWS2: %j', async (vitals) => {
+])('N07: F.A.S.T dispatches to STAT P.001 independently of a score: %j', async (vitals) => {
   const { service, visit } = setup();
   const redFlagReason = 'Cờ đỏ F.A.S.T: Nghi ngờ đột quỵ não cấp (giờ vàng)';
   const result = await service.recordIntake(
@@ -239,7 +255,7 @@ it.each([
     { ...vitals, isRedFlag: true, redFlagReason },
     actor,
   );
-  expect(result.vital.news2Score).toBeLessThan(7);
+  expect(result.vital).not.toHaveProperty('news2Score');
   expect(result.vital.isRedFlag).toBe(true);
   expect(result.vital.redFlagReason).toBe(redFlagReason);
   expect(result.status).toBe(VisitStatus.EMERGENCY_DISPATCHED);
@@ -306,7 +322,7 @@ it('does not treat a legacy completion timestamp as a complete triage', async ()
       'legacy',
     ),
   ).rejects.toMatchObject({ response: { code: 'INTAKE_INCOMPLETE' }, status: 409 });
-  await service.startTriage(visit.id);
+  await service.startTriage(visit.id, actor);
   expect(visit.intakeCompletedAt).toBeNull();
 });
 
@@ -365,7 +381,7 @@ it('requires a fresh arrival for an old triage visit, then allows the next patie
     canStartTriage: true,
     triageNeedsArrivalConfirmation: false,
   });
-  await service.startTriage(visit.id);
+  await service.startTriage(visit.id, actor);
   expect(visit.triageStartedAt).toBeInstanceOf(Date);
 });
 
@@ -374,7 +390,7 @@ it('excludes yesterday even if its arrival was refreshed today and blocks reopen
   visit.createdAt = new Date(Date.now() - 7 * 86400000);
   visit.triageArrivedAt = new Date();
   expect(await service.getTriageQueue()).toEqual([]);
-  await expect(service.startTriage(visit.id)).rejects.toMatchObject({
+  await expect(service.startTriage(visit.id, actor)).rejects.toMatchObject({
     response: { code: 'VISIT_DAY_CLOSED' },
   });
   await expect(service.recordIntake(visit.id, normal, actor)).rejects.toMatchObject({
@@ -383,4 +399,197 @@ it('excludes yesterday even if its arrival was refreshed today and blocks reopen
   await expect(
     service.assignClinic(visit.id, { departmentCode: 'NO', overrideReason: 'Demo' }, actor, 'old'),
   ).rejects.toMatchObject({ response: { code: 'VISIT_DAY_CLOSED' } });
+});
+
+it('blocks unreviewed or stale keyword assignment before issuing a ticket; preserves notes on intake', async () => {
+  const { service, visit, save } = setup();
+  await service.recordIntake(
+    visit.id,
+    {
+      ...normal,
+      chiefComplaint: 'Ho nhiều',
+      noCurrentSymptoms: false,
+      freeTextSymptomsVerified: true,
+      patientNote: 'Ho có đòm',
+    },
+    actor,
+  );
+  expect(visit.nurseDeclaration).toMatchObject({
+    symptomCodes: [],
+    freeTextSymptomsVerified: true,
+    patientNote: 'Ho có đòm',
+  });
+  expect((await service.getTriageQueue())[0].intakeCompleted).toBe(true);
+  const original = JSON.stringify(visit.nurseDeclaration);
+  const snapshot = recommendVisitSymptoms(visit, []);
+  const count = save.mock.calls.length;
+  await expect(
+    service.assignClinic(
+      visit.id,
+      { departmentCode: 'NO', overrideReason: 'Đối chiếu trực tiếp' },
+      actor,
+      'review-missing',
+    ),
+  ).rejects.toThrow(/tích xác nhận/);
+  await expect(
+    service.assignClinic(
+      visit.id,
+      {
+        departmentCode: 'NO',
+        overrideReason: 'Đối chiếu trực tiếp',
+        keywordReviewConfirmed: true,
+        keywordReviewToken: 'old',
+      },
+      actor,
+      'review-stale',
+    ),
+  ).rejects.toThrow(/đã thay đổi/);
+  expect(save.mock.calls.length).toBe(count);
+  expect(visit.status).toBe(VisitStatus.TRIAGE_PENDING);
+  await service.assignClinic(
+    visit.id,
+    {
+      departmentCode: 'NO',
+      overrideReason: 'Đối chiếu trực tiếp',
+      keywordReviewConfirmed: true,
+      keywordReviewToken: snapshot.keywordReview.token,
+    },
+    actor,
+    'review-ok',
+  );
+  expect(visit.status).toBe(VisitStatus.CLINIC_WAITING);
+  expect(JSON.stringify(visit.nurseDeclaration)).toBe(original);
+});
+
+it.each([
+  [{ respiratoryRate: 25, heartRate: 135, temperature: 38.5 }, false],
+  [{ spo2: 85 }, true],
+  [{ bloodPressureSystolic: 80 }, true],
+])(
+  'intake uses retained direct red flags, not an aggregate score: %j',
+  async (changes, expected) => {
+    const { service, visit } = setup();
+    const result = await service.recordIntake(visit.id, { ...normal, ...changes }, actor);
+    expect(result.vital.isRedFlag).toBe(expected);
+    expect(result.vital).not.toHaveProperty('news2Score');
+    expect(result.vital).not.toHaveProperty('news2Risk');
+    if (expected) expect(result.status).toBe(VisitStatus.EMERGENCY_DISPATCHED);
+  },
+);
+
+it.each([
+  [0, null, 'NO_DESK'],
+  [1, 21, undefined],
+  [2, 7, undefined],
+])('uses only the %i assigned active nurse desks', async (count, minutes, reason) => {
+  const { service, visit, visitRepo } = setup();
+  const runtime = service as any;
+  runtime.config.downstreamEta = { triageCounters: 99, triageMinutes: 7 };
+  const now = Date.now();
+  const rows = ['005', '007', '003', '008'].map((id, i) => ({
+    ...visit,
+    id,
+    triageStartedAt: null,
+    triageArrivedAt: new Date(now - 5000 + i * 1000),
+  }));
+  runtime.visits.manager.query = async () =>
+    Array.from({ length: Number(count) }, (_, i) => ({
+      id: 'desk' + i,
+      nurse_id: 'n' + i,
+      point_id: 'p' + i,
+    }));
+  visitRepo.find.mockResolvedValue([
+    { ...visit, triageDeskShiftId: 'desk0', triageStartedAt: new Date(now) },
+    ...rows,
+  ] as any);
+  const eta = await runtime.getStageEta(rows[2], '2026-10-28');
+  expect(eta).toMatchObject({
+    waitingAhead: 2,
+    reason,
+    estimatedStartAt: minutes === null ? null : new Date(now + Number(minutes) * 60000),
+  });
+});
+it('rejects skipping a waiting patient at an assigned desk', async () => {
+  const { service, visit, visitRepo } = setup();
+  (service as any).config.downstreamEta = { triageMinutes: 7 };
+  Object.assign(visit, { triageStartedAt: null, triageArrivedAt: new Date() });
+  visitRepo.find.mockResolvedValue([
+    visit,
+    { ...visit, id: 'first', triageArrivedAt: new Date(Date.now() - 1000) },
+  ] as any);
+  await expect(service.startTriage(visit.id, actor)).rejects.toMatchObject({ status: 409 });
+});
+it('serializes two starts on one desk and refuses the second until handoff', async () => {
+  const { service, visit, queue, visitRepo } = setup();
+  const runtime = service as any;
+  runtime.config.downstreamEta = { triageMinutes: 7 };
+  const rows = ['a', 'b'].map((id, i) => ({
+    ...visit,
+    id,
+    triageStartedAt: null,
+    triageArrivedAt: new Date(Date.now() - 2000 + i * 1000),
+  }));
+  visitRepo.find.mockResolvedValue(rows as any);
+  Object.assign(queue, {
+    lockVisit: async (_: unknown, id: string) => rows.find((r) => r.id === id),
+  });
+  const manager = runtime.visits.manager;
+  const query = manager.query;
+  let tail = Promise.resolve();
+  manager.query = async (sql: string) => {
+    if (sql.includes('SELECT id FROM visits')) return rows.filter((row) => row.triageStartedAt);
+    return query(sql);
+  };
+  // Simulate the transaction-scoped Postgres advisory lock, including release on rollback.
+  queue.transaction = async (callback: any) => {
+    let release = () => {};
+    const tx = {
+      ...manager,
+      query: async (sql: string) => {
+        if (sql.includes('triage-ready-queue')) {
+          const prev = tail;
+          tail = new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          await prev;
+        }
+        return manager.query(sql);
+      },
+    };
+    try {
+      return await callback(tx);
+    } finally {
+      release();
+    }
+  };
+  const results = await Promise.allSettled(rows.map((row) => service.startTriage(row.id, actor)));
+  expect(results.map((r) => r.status)).toEqual(['fulfilled', 'rejected']);
+  expect(rows[1].triageStartedAt).toBeNull();
+});
+
+it('blocks a second call at a busy reception desk and rejects skipping the first ticket', async () => {
+  const { service, queue } = setup();
+  const runtime = service as any;
+  runtime.config.receptionDeskShiftsEnabled = true;
+  runtime.requireDesk = async () => ({
+    deskCode: '01',
+    shiftDate: '2026-10-28',
+    acceptingCalls: true,
+  });
+  runtime.findNextHallTicket = async () => ({ visitId: 'head' });
+  runtime.tickets.findOneBy = async () => ({ visitId: 'busy', verificationStartedAt: new Date() });
+  Object.assign(queue, { expireDueTickets: async () => {} });
+  const staff = { id: 'staff', role: Role.RECEPTIONIST };
+  await expect(service.callHallTicket('later', staff)).rejects.toMatchObject({
+    status: 409,
+    response: { code: 'VISIT_STATE_CONFLICT' },
+  });
+  await expect(service.callHallTicket('head', staff)).rejects.toMatchObject({
+    status: 409,
+    response: { code: 'RECEPTION_DESK_BUSY' },
+  });
+  await expect(service.callNextHallTicket(staff)).rejects.toMatchObject({
+    status: 409,
+    response: { code: 'RECEPTION_DESK_BUSY' },
+  });
 });

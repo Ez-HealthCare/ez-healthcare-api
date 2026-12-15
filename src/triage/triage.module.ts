@@ -1,3 +1,4 @@
+import { NotificationModule } from '../notification/notification.module';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { TriageRule } from './entities/triage-rule.entity';
@@ -9,7 +10,10 @@ import { TriageController } from './triage.controller';
 import { TriageDagService } from './triage-dag.service';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([TriageRule, Department, Visit, VisitOrder, VisitStep])],
+  imports: [
+    NotificationModule,
+    TypeOrmModule.forFeature([TriageRule, Department, Visit, VisitOrder, VisitStep]),
+  ],
   controllers: [TriageController],
   providers: [TriageDagService],
   exports: [TriageDagService],

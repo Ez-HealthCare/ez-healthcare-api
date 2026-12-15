@@ -1,0 +1,108 @@
+[
+  {
+    "id": "MAP-01",
+    "disease": "Viêm phế quản cấp",
+    "codes": ["SYM_COUGH_CHEST"],
+    "expectedStatus": "RECOMMENDED",
+    "expectedDepartment": "P.105"
+  },
+  {
+    "id": "MAP-02",
+    "disease": "Lao phổi",
+    "codes": ["SYM_PROLONGED_COUGH"],
+    "expectedStatus": "RECOMMENDED",
+    "expectedDepartment": "P.105"
+  },
+  {
+    "id": "MAP-03",
+    "disease": "Tăng huyết áp",
+    "codes": ["SYM_BP_RECHECK"],
+    "expectedStatus": "RECOMMENDED",
+    "expectedDepartment": "P.103"
+  },
+  {
+    "id": "MAP-04",
+    "disease": "Sỏi tiết niệu",
+    "codes": ["SYM_FLANK_PAIN", "SYM_HEMATURIA"],
+    "expectedStatus": "RECOMMENDED",
+    "expectedDepartment": "P.106"
+  },
+  {
+    "id": "MAP-05",
+    "disease": "Sỏi tiết niệu",
+    "codes": ["SYM_DYSURIA"],
+    "expectedStatus": "RECOMMENDED",
+    "expectedDepartment": "P.106",
+    "note": "Gợi ý chuyên khoa, tiểu buốt không đặc hiệu cho sỏi"
+  },
+  {
+    "id": "MAP-06",
+    "codes": ["SYM_COUGH_CHEST", "SYM_PROLONGED_COUGH"],
+    "expectedStatus": "RECOMMENDED",
+    "expectedDepartment": "P.105"
+  },
+  {
+    "id": "MAP-07",
+    "codes": ["SYM_BP_RECHECK", "SYM_FLANK_PAIN"],
+    "expectedStatus": "REVIEW_REQUIRED",
+    "expectedDepartment": null
+  },
+  {
+    "id": "MAP-08",
+    "codes": ["SYM_COUGH_CHEST", "SYM_DYSURIA"],
+    "expectedStatus": "REVIEW_REQUIRED",
+    "expectedDepartment": null
+  },
+  {
+    "id": "MAP-09",
+    "codes": [],
+    "expectedStatus": "INSUFFICIENT_DATA",
+    "expectedDepartment": null,
+    "note": "Tái khám không triệu chứng: không suy bệnh từ lý do tự do; Nurse chọn có lý do"
+  },
+  {
+    "id": "MAP-10",
+    "codes": ["UNKNOWN"],
+    "expectedStatus": "INSUFFICIENT_DATA",
+    "expectedDepartment": null
+  },
+  {
+    "id": "MAP-11",
+    "codes": ["SYM_COUGH_CHEST"],
+    "disabledRooms": ["P.105"],
+    "expectedStatus": "INSUFFICIENT_DATA",
+    "expectedDepartment": null
+  },
+  {
+    "id": "MAP-12",
+    "codes": ["SYM_HEMATURIA"],
+    "archivedRooms": ["P.106"],
+    "expectedStatus": "INSUFFICIENT_DATA",
+    "expectedDepartment": null
+  },
+  {
+    "id": "MAP-13",
+    "codes": ["SYM_COUGH_CHEST"],
+    "labRooms": ["P.105"],
+    "expectedStatus": "INSUFFICIENT_DATA",
+    "expectedDepartment": null
+  },
+  {
+    "id": "MAP-14",
+    "codes": ["SYM_COUGH_CHEST", "SYM_COUGH_CHEST"],
+    "expectedStatus": "RECOMMENDED",
+    "expectedDepartment": "P.105"
+  },
+  {
+    "id": "MAP-15",
+    "codes": ["SYM_BP_RECHECK", "SYM_CHEST_PAIN_STAT"],
+    "expectedStatus": "REVIEW_REQUIRED",
+    "expectedDepartment": "P.001"
+  },
+  {
+    "id": "MAP-16",
+    "codes": ["SYM_PROLONGED_COUGH", "SYM_SEVERE_HYPOXIA"],
+    "expectedStatus": "REVIEW_REQUIRED",
+    "expectedDepartment": "P.001"
+  }
+]

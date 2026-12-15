@@ -1,0 +1,217 @@
+{
+  "version": "pilot-routing-v1",
+  "sources": {
+    "MED-BRONCHITIS": {
+      "title": "Bệnh học Nội khoa tập 1, chương Hô hấp, Viêm phế quản cấp",
+      "locator": "Trang in 10–11, mục triệu chứng/chẩn đoán phân biệt; ảnh đã đối chiếu trong tmp-medical-source",
+      "url": null
+    },
+    "MED-TB": {
+      "title": "Bệnh học Nội khoa tập 1, chương Hô hấp, Lao phổi",
+      "locator": "Trang in 91–92, mục 4.1–4.2",
+      "url": null
+    },
+    "MED-BP": {
+      "title": "Bệnh học Nội khoa tập 1, chương Tim mạch, Tăng huyết áp",
+      "locator": "Trang in 201 và 207; không dùng đau đầu để xác định tăng huyết áp",
+      "url": null
+    },
+    "MED-STONE": {
+      "title": "Bệnh học Nội khoa tập 1, chương Thận–Tiết niệu, Sỏi tiết niệu",
+      "locator": "Trang in 460, mục 3.1 Lâm sàng",
+      "url": null
+    },
+    "CDC-BRONCHITIS": {
+      "title": "CDC Chest Cold Acute Bronchitis Basics",
+      "locator": "Symptoms; consulted 2026-12-03",
+      "url": "https://www.cdc.gov/acute-bronchitis/about/index.html"
+    },
+    "WHO-TB": {
+      "title": "WHO Tuberculosis fact sheet",
+      "locator": "Symptoms; consulted 2026-12-03",
+      "url": "https://www.who.int/news-room/fact-sheets/detail/tuberculosis"
+    },
+    "WHO-BP": {
+      "title": "WHO Hypertension fact sheet",
+      "locator": "Symptoms and diagnosis; consulted 2026-12-03",
+      "url": "https://www.who.int/news-room/fact-sheets/detail/hypertension"
+    },
+    "NIDDK-STONE": {
+      "title": "NIDDK Symptoms and Causes of Kidney Stones",
+      "locator": "Symptoms; consulted 2026-12-03",
+      "url": "https://www.niddk.nih.gov/health-information/urologic-diseases/kidney-stones/symptoms-causes"
+    }
+  },
+  "cases": [
+    {
+      "id": "MAP-01",
+      "disease": "Viêm phế quản cấp",
+      "codes": ["SYM_COUGH_CHEST"],
+      "expectedStatus": "RECOMMENDED",
+      "expectedDepartment": "P.105",
+      "actualStatus": "RECOMMENDED",
+      "actualDepartment": "P.105",
+      "sourceIds": ["MED-BRONCHITIS", "CDC-BRONCHITIS"],
+      "pass": true
+    },
+    {
+      "id": "MAP-02",
+      "disease": "Lao phổi",
+      "codes": ["SYM_PROLONGED_COUGH"],
+      "expectedStatus": "RECOMMENDED",
+      "expectedDepartment": "P.105",
+      "actualStatus": "RECOMMENDED",
+      "actualDepartment": "P.105",
+      "sourceIds": ["MED-TB", "WHO-TB"],
+      "pass": true
+    },
+    {
+      "id": "MAP-03",
+      "disease": "Tăng huyết áp",
+      "codes": ["SYM_BP_RECHECK"],
+      "expectedStatus": "RECOMMENDED",
+      "expectedDepartment": "P.103",
+      "actualStatus": "RECOMMENDED",
+      "actualDepartment": "P.103",
+      "sourceIds": ["MED-BP", "WHO-BP"],
+      "pass": true
+    },
+    {
+      "id": "MAP-04",
+      "disease": "Sỏi tiết niệu",
+      "codes": ["SYM_FLANK_PAIN", "SYM_HEMATURIA"],
+      "expectedStatus": "RECOMMENDED",
+      "expectedDepartment": "P.106",
+      "actualStatus": "RECOMMENDED",
+      "actualDepartment": "P.106",
+      "sourceIds": ["MED-STONE", "NIDDK-STONE"],
+      "pass": true
+    },
+    {
+      "id": "MAP-05",
+      "disease": "Sỏi tiết niệu",
+      "codes": ["SYM_DYSURIA"],
+      "expectedStatus": "RECOMMENDED",
+      "expectedDepartment": "P.106",
+      "note": "Gợi ý chuyên khoa, tiểu buốt không đặc hiệu cho sỏi",
+      "actualStatus": "RECOMMENDED",
+      "actualDepartment": "P.106",
+      "sourceIds": ["NIDDK-STONE"],
+      "pass": true
+    },
+    {
+      "id": "MAP-06",
+      "codes": ["SYM_COUGH_CHEST", "SYM_PROLONGED_COUGH"],
+      "expectedStatus": "RECOMMENDED",
+      "expectedDepartment": "P.105",
+      "actualStatus": "RECOMMENDED",
+      "actualDepartment": "P.105",
+      "sourceIds": ["MED-TB", "WHO-TB", "MED-BRONCHITIS", "CDC-BRONCHITIS"],
+      "pass": true
+    },
+    {
+      "id": "MAP-07",
+      "codes": ["SYM_BP_RECHECK", "SYM_FLANK_PAIN"],
+      "expectedStatus": "REVIEW_REQUIRED",
+      "expectedDepartment": null,
+      "actualStatus": "REVIEW_REQUIRED",
+      "actualDepartment": null,
+      "sourceIds": ["MED-STONE", "NIDDK-STONE", "MED-BP", "WHO-BP"],
+      "pass": true
+    },
+    {
+      "id": "MAP-08",
+      "codes": ["SYM_COUGH_CHEST", "SYM_DYSURIA"],
+      "expectedStatus": "REVIEW_REQUIRED",
+      "expectedDepartment": null,
+      "actualStatus": "REVIEW_REQUIRED",
+      "actualDepartment": null,
+      "sourceIds": ["MED-BRONCHITIS", "CDC-BRONCHITIS", "NIDDK-STONE"],
+      "pass": true
+    },
+    {
+      "id": "MAP-09",
+      "codes": [],
+      "expectedStatus": "INSUFFICIENT_DATA",
+      "expectedDepartment": null,
+      "note": "Tái khám không triệu chứng: không suy bệnh từ lý do tự do; Nurse chọn có lý do",
+      "actualStatus": "INSUFFICIENT_DATA",
+      "actualDepartment": null,
+      "sourceIds": [],
+      "pass": true
+    },
+    {
+      "id": "MAP-10",
+      "codes": ["UNKNOWN"],
+      "expectedStatus": "INSUFFICIENT_DATA",
+      "expectedDepartment": null,
+      "actualStatus": "INSUFFICIENT_DATA",
+      "actualDepartment": null,
+      "sourceIds": [],
+      "pass": true
+    },
+    {
+      "id": "MAP-11",
+      "codes": ["SYM_COUGH_CHEST"],
+      "disabledRooms": ["P.105"],
+      "expectedStatus": "INSUFFICIENT_DATA",
+      "expectedDepartment": null,
+      "actualStatus": "INSUFFICIENT_DATA",
+      "actualDepartment": null,
+      "sourceIds": [],
+      "pass": true
+    },
+    {
+      "id": "MAP-12",
+      "codes": ["SYM_HEMATURIA"],
+      "archivedRooms": ["P.106"],
+      "expectedStatus": "INSUFFICIENT_DATA",
+      "expectedDepartment": null,
+      "actualStatus": "INSUFFICIENT_DATA",
+      "actualDepartment": null,
+      "sourceIds": [],
+      "pass": true
+    },
+    {
+      "id": "MAP-13",
+      "codes": ["SYM_COUGH_CHEST"],
+      "labRooms": ["P.105"],
+      "expectedStatus": "INSUFFICIENT_DATA",
+      "expectedDepartment": null,
+      "actualStatus": "INSUFFICIENT_DATA",
+      "actualDepartment": null,
+      "sourceIds": ["MED-BRONCHITIS", "CDC-BRONCHITIS"],
+      "pass": true
+    },
+    {
+      "id": "MAP-14",
+      "codes": ["SYM_COUGH_CHEST", "SYM_COUGH_CHEST"],
+      "expectedStatus": "RECOMMENDED",
+      "expectedDepartment": "P.105",
+      "actualStatus": "RECOMMENDED",
+      "actualDepartment": "P.105",
+      "sourceIds": ["MED-BRONCHITIS", "CDC-BRONCHITIS"],
+      "pass": true
+    },
+    {
+      "id": "MAP-15",
+      "codes": ["SYM_BP_RECHECK", "SYM_CHEST_PAIN_STAT"],
+      "expectedStatus": "REVIEW_REQUIRED",
+      "expectedDepartment": "P.001",
+      "actualStatus": "REVIEW_REQUIRED",
+      "actualDepartment": "P.001",
+      "sourceIds": ["MED-BP", "WHO-BP"],
+      "pass": true
+    },
+    {
+      "id": "MAP-16",
+      "codes": ["SYM_PROLONGED_COUGH", "SYM_SEVERE_HYPOXIA"],
+      "expectedStatus": "REVIEW_REQUIRED",
+      "expectedDepartment": "P.001",
+      "actualStatus": "REVIEW_REQUIRED",
+      "actualDepartment": "P.001",
+      "sourceIds": ["MED-TB", "WHO-TB"],
+      "pass": true
+    }
+  ]
+}

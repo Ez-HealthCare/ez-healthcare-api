@@ -1,14 +1,22 @@
+import { Transform } from 'class-transformer';
+import { IsNotEmpty as RequiredText, MaxLength, ValidateIf } from 'class-validator';
+import { vietnameseDepartmentName } from '../../department/department-labels';
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsEnum, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { IsBoolean, IsEnum, IsInt, IsString, Max, Min } from 'class-validator';
 import { RoomType } from '../../department/enums/room-type.enum';
 
 export class UpdateDepartmentDto {
   @ApiPropertyOptional({
     description: 'Department or clinic name',
-    example: 'Dermatology Consultation Clinic',
+    example: 'Phòng khám Da liễu',
   })
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsString()
+  @Transform(({ value }) =>
+    typeof value === 'string' ? vietnameseDepartmentName(value.trim()) : value,
+  )
+  @RequiredText()
+  @MaxLength(255)
   name?: string;
 
   @ApiPropertyOptional({
@@ -16,12 +24,12 @@ export class UpdateDepartmentDto {
     description: 'Type of room',
     example: RoomType.CONSULTATION,
   })
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsEnum(RoomType)
   roomType?: RoomType;
 
-  @ApiPropertyOptional({ description: 'Floor number', example: 1 })
-  @IsOptional()
+  @ApiPropertyOptional({ description: 'Floor number; ground floor is 0', example: 0 })
+  @ValidateIf((_object, value) => value !== undefined)
   @IsInt()
   @Min(0)
   @Max(20)
@@ -31,7 +39,7 @@ export class UpdateDepartmentDto {
     description: 'Average service duration in minutes',
     example: 15,
   })
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsInt()
   @Min(1)
   avgServiceTimeMin?: number;
@@ -40,13 +48,13 @@ export class UpdateDepartmentDto {
     description: 'Maximum quota of patients per shift slot',
     example: 40,
   })
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsInt()
   @Min(1)
   maxQuotaPerSlot?: number;
 
   @ApiPropertyOptional({ description: 'Whether the department is currently active', example: true })
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsBoolean()
   isActive?: boolean;
 }

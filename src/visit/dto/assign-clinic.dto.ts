@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { IsBoolean, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class AssignClinicDto {
   @ApiProperty({
@@ -9,6 +9,21 @@ export class AssignClinicDto {
   @IsNotEmpty()
   @IsString()
   departmentCode: string;
+
+  @ApiPropertyOptional({
+    description: 'Nurse has reviewed keyword evidence against the original declaration',
+  })
+  @IsOptional()
+  @IsBoolean()
+  keywordReviewConfirmed?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Snapshot token returned by the visit recommendation endpoint',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  keywordReviewToken?: string;
 
   @ApiPropertyOptional()
   @IsOptional()

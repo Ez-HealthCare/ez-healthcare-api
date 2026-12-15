@@ -15,6 +15,7 @@ export class LoginDto {
   @ApiProperty({ example: 'Password@123', description: 'User password' })
   @IsNotEmpty()
   @MinLength(1, { message: 'Password is required' })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   password: string;
 
   @IsOptional()

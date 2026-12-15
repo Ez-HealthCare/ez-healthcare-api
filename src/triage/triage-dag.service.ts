@@ -1,3 +1,10 @@
+import { SystemConfig } from '../admin/entities/system-config.entity';
+import { QUEUE_PRIORITY_CONFIG_KEY } from '../common/constants/clinical.constants';
+import { resolveQueuePriorityConfig, routeHeuristicCost } from '../common/queue-priority-config';
+import { labWait } from './lab-wait';
+import { NotificationService } from '../notification/notification.service';
+import { DiagnosticService } from '../department/entities/diagnostic-service.entity';
+import { ParaclinicalResult } from '../paraclinical/entities/paraclinical-result.entity';
 import {
   ConflictException,
   BadRequestException,
@@ -28,6 +35,7 @@ export interface DagEdge {
 export function runKahnAlgorithm(
   vertices: string[],
   edges: DagEdge[],
+  cost?: (candidate: string, previous?: string) => number,
 ): { isAcyclic: boolean; sortedOrder?: string[]; error?: string } {
   const inDegree = new Map<string, number>();
   const adjacency = new Map<string, string[]>();
@@ -53,6 +61,10 @@ export function runKahnAlgorithm(
 
   const sorted: string[] = [];
   while (queue.length > 0) {
+    if (cost) {
+      const prev = sorted[sorted.length - 1];
+      queue.sort((a, b) => cost(a, prev) - cost(b, prev) || a.localeCompare(b));
+    }
     const current = queue.shift()!;
     sorted.push(current);
 
@@ -92,6 +104,7 @@ export class TriageDagService {
     private readonly departmentRepository: Repository<Department>,
     @InjectRepository(TriageRule)
     private readonly ruleRepository: Repository<TriageRule>,
+    private readonly notifications: NotificationService,
   ) {}
 
   async processClinicalOrders(
@@ -111,6 +124,11 @@ export class TriageDagService {
       const stepRepository = manager.getRepository(VisitStep);
       const departmentRepository = manager.getRepository(Department);
       const ruleRepository = manager.getRepository(TriageRule);
+      // Serialize order changes with result entry and visit conclusion.
+      await visitRepository.findOne({
+        where: { id: visitId },
+        lock: { mode: 'pessimistic_write' },
+      });
       const visit = await visitRepository.findOne({
         where: { id: visitId },
         relations: { initialDepartment: true, currentDepartment: true, vital: true },
@@ -171,7 +189,30 @@ export class TriageDagService {
       }
 
       // 2. Radiation Hazard Intercept
-      if (dto.pregnancySuspected && dto.orders.includes(DEPARTMENT_CODES.CHEST_XRAY)) {
+      const catalog = await manager
+        .getRepository(DiagnosticService)
+        .createQueryBuilder('service')
+        .innerJoinAndSelect('service.department', 'room')
+        .where('service.code IN (:...codes) OR room.code IN (:...codes)', { codes: dto.orders })
+        .setLock('pessimistic_read')
+        .getMany();
+      const requested = [...new Set(dto.orders)].map((code) => {
+        const entry = catalog.find((s) => s.code === code);
+        if (!entry) {
+          if (code.startsWith('LAB_') || catalog.some((s) => s.department.code === code))
+            throw new ConflictException(
+              'Hãy tải lại danh mục và chọn một dịch vụ CLS đang hoạt động.',
+            );
+          return { code, service: undefined };
+        }
+        if (!entry.isActive) throw new ConflictException('Dịch vụ đã tạm dừng. Vui lòng chọn lại.');
+        return {
+          code,
+          service: { code: entry.code, name: entry.name, room: entry.department.code },
+        };
+      });
+      const roomCodes = requested.map((item) => item.service?.room ?? item.code);
+      if (dto.pregnancySuspected && roomCodes.includes(DEPARTMENT_CODES.CHEST_XRAY)) {
         throw new UnprocessableEntityException(
           'RADIATION HAZARD: Chest X-Ray P.302 is contraindicated for pregnant patients. Please substitute with Ultrasound or MRI.',
         );
@@ -183,7 +224,15 @@ export class TriageDagService {
         : visit.initialDepartment
           ? visit.initialDepartment.code
           : DEPARTMENT_CODES.GENERAL_MEDICINE;
-      const cleanOrders = Array.from(new Set(dto.orders.filter((c) => c !== clinicCode)));
+      const cleanOrders = [...new Set(roomCodes)];
+      if (
+        !cleanOrders.length ||
+        cleanOrders.includes(clinicCode) ||
+        requested.some((item) => item.service && dto.orders.includes(item.service.room))
+      )
+        throw new BadRequestException(
+          'Hãy chọn dịch vụ cụ thể hoặc mã phòng, không chọn cả hai cho cùng phòng.',
+        );
       const vertices = [...cleanOrders, clinicCode];
       const edges: DagEdge[] = [];
 
@@ -222,12 +271,38 @@ export class TriageDagService {
 
       for (const code of vertices) {
         const room = deptMap.get(code);
+        if (code !== clinicCode && room && room.roomType !== 'LABORATORY')
+          throw new BadRequestException('Điểm thực hiện phải là phòng cận lâm sàng.');
         if (!room?.isActive || room.archivedAt)
           throw new ConflictException(
             'Phòng ' + code + ' đang tạm dừng hoặc đã lưu trữ; không thể tạo chỉ định mới.',
           );
       }
 
+      const priorSteps = await stepRepository.find({ where: { visitId } });
+      const appendRound =
+        priorSteps.some((step) => step.isReExam && step.status === StepStatus.IN_PROGRESS) &&
+        priorSteps.some((step) => !step.isReExam) &&
+        priorSteps
+          .filter((step) => !step.isReExam)
+          .every((step) => step.status === StepStatus.COMPLETED);
+      if (priorSteps.length && !appendRound) {
+        const results = await manager
+          .getRepository(ParaclinicalResult)
+          .createQueryBuilder('result')
+          .innerJoin('result.step', 'step')
+          .where('step.visit_id = :visitId', { visitId })
+          .getCount();
+        if (
+          results ||
+          priorSteps.some((step) =>
+            [StepStatus.IN_PROGRESS, StepStatus.COMPLETED].includes(step.status),
+          )
+        )
+          throw new ConflictException(
+            'Chỉ định đã được thực hiện hoặc có kết quả; không thể xóa để tạo lại.',
+          );
+      }
       // 5. Persist Order & Steps
       let order = await orderRepository.findOne({ where: { visitId } });
       if (!order) {
@@ -242,18 +317,77 @@ export class TriageDagService {
       } else {
         order.workingDiagnosis = dto.workingDiagnosis;
         order.isStat = false;
-        order.doctorNotes = dto.doctorNotes;
+        order.doctorNotes = appendRound
+          ? [
+              order.doctorNotes,
+              dto.doctorNotes ? 'Bổ sung sau CLS:\n' + dto.doctorNotes : undefined,
+            ]
+              .filter(Boolean)
+              .join('\n\n')
+          : dto.doctorNotes;
       }
       const savedOrder = await orderRepository.save(order);
 
       // Remove old steps for idempotency
-      await stepRepository.delete({ visitId });
+      if (!appendRound) await stepRepository.delete({ visitId });
+      else {
+        for (const previous of priorSteps.filter(
+          (step) => step.isReExam && step.status !== StepStatus.COMPLETED,
+        )) {
+          previous.status = StepStatus.COMPLETED;
+          await stepRepository.save(previous);
+        }
+      }
+      const sequenceOffset = appendRound
+        ? Math.max(...priorSteps.map((step) => step.sequenceOrder))
+        : 0;
 
-      const sortedOrder = validation.sortedOrder || vertices;
+      // Preserve the room DAG but persist one result-bearing step per requested service.
+      let rooms = validation.sortedOrder!;
+      if (cleanOrders.filter((code) => !edges.some((e) => e.to === code)).length > 1) {
+        const config = await manager
+          .getRepository(SystemConfig)
+          .findOne({ where: { configKey: QUEUE_PRIORITY_CONFIG_KEY } });
+        const weights = resolveQueuePriorityConfig(config?.configValue);
+        const wait = await labWait(
+          stepRepository,
+          visitId,
+          cleanOrders.map((code) => deptMap.get(code)!.id),
+        );
+        rooms = runKahnAlgorithm(vertices, edges, (code, prev = clinicCode) => {
+          const room = deptMap.get(code)!;
+          return routeHeuristicCost(
+            wait(room),
+            Math.abs(room.floor - deptMap.get(prev)!.floor),
+            weights,
+          );
+        }).sortedOrder!;
+      }
+      const plan = rooms.flatMap((room) =>
+        room === clinicCode
+          ? [{ room, service: undefined }]
+          : requested
+              .filter((item) => (item.service?.room ?? item.code) === room)
+              .map((item) => ({ room, service: item.service })),
+      );
+      const sortedOrder = plan.map((item) => item.service?.code ?? item.room);
+      const serviceEdges = edges.flatMap((edge) =>
+        plan
+          .filter((entry) => entry.room === edge.from)
+          .flatMap((from) =>
+            plan
+              .filter((entry) => entry.room === edge.to)
+              .map((to) => ({
+                ...edge,
+                from: from.service?.code ?? from.room,
+                to: to.service?.code ?? to.room,
+              })),
+          ),
+      );
       const savedStepsMap = new Map<string, VisitStep>();
 
       for (let i = 0; i < sortedOrder.length; i++) {
-        const code = sortedOrder[i];
+        const { room: code, service } = plan[i];
         const dept = deptMap.get(code);
         if (!dept) continue;
 
@@ -261,16 +395,18 @@ export class TriageDagService {
           visitId,
           orderId: savedOrder.id,
           departmentId: dept.id,
-          sequenceOrder: i + 1,
-          status: i === 0 ? StepStatus.WAITING : StepStatus.PENDING,
+          sequenceOrder: sequenceOffset + i + 1,
+          serviceCode: service?.code,
+          serviceName: service?.name,
+          status: edges.some((edge) => edge.to === code) ? StepStatus.PENDING : StepStatus.WAITING,
           isReExam: code === clinicCode,
         });
         const savedStep = await stepRepository.save(step);
-        savedStepsMap.set(code, savedStep);
+        savedStepsMap.set(sortedOrder[i], savedStep);
       }
 
       // Link prerequisites
-      for (const edge of edges) {
+      for (const edge of serviceEdges) {
         const targetStep = savedStepsMap.get(edge.to);
         const sourceStep = savedStepsMap.get(edge.from);
         if (targetStep && sourceStep && !targetStep.prerequisiteStepId) {
@@ -279,6 +415,17 @@ export class TriageDagService {
         }
       }
 
+      await this.notifications.create(
+        {
+          userId: visit.patientId,
+          visitId,
+          type: 'LAB_ORDERED',
+          eventKey: savedStepsMap.get(clinicCode)!.id,
+          title: appendRound ? 'Có chỉ định CLS bổ sung' : 'Có chỉ định cận lâm sàng',
+          message: `Bạn có ${requested.length} chỉ định mới. Xem hành trình để biết phòng thực hiện.`,
+        },
+        manager,
+      );
       visit.status = VisitStatus.PARACLINICAL_PENDING;
       visit.currentDoctorId = doctorId;
       await visitRepository.save(visit);
@@ -287,7 +434,7 @@ export class TriageDagService {
         isStatEmergency: false,
         isAcyclic: true,
         sortedOrder,
-        edges,
+        edges: serviceEdges,
         stepsCount: sortedOrder.length,
       };
     });

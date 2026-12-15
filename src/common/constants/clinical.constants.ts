@@ -18,6 +18,11 @@ export const ELDERLY_PRIORITY_AGE = 80;
 export const MAX_QUEUE_CALL_ATTEMPTS = 3;
 export const BUSINESS_TIME_ZONE = 'Asia/Ho_Chi_Minh';
 export const BUSINESS_WINDOWS = [{ start: '00:00', end: '24:00' }] as const;
+// Staff schedules are independent from the configurable hall-ticket issuance window.
+export const STAFF_SHIFT_WINDOWS = {
+  MORNING: { start: '07:00', end: '11:30' },
+  AFTERNOON: { start: '13:00', end: '17:00' },
+} as const;
 export const QUEUE_PRIORITY_CONFIG_KEY = 'BR-QUEUE-PRIORITY';
 export const QUEUE_PRIORITY_DEFAULTS = {
   alphaWaitWeight: 0.7,

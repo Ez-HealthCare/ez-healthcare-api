@@ -1,9 +1,19 @@
 import { vietnameseDepartmentName } from '../department-labels';
-import { AfterLoad, Column, Entity, Index } from 'typeorm';
+import { AfterLoad, Check, Column, Entity } from 'typeorm';
 import { BaseEntity } from '../../database/entities/base.entity';
 import { RoomType } from '../enums/room-type.enum';
 
 @Entity('departments')
+@Check('ck_departments_code_present', `length(btrim("code")) > 0 AND "code" = btrim("code")`)
+@Check('ck_departments_name_present', `length(btrim("name")) > 0`)
+@Check('ck_departments_floor_range', `"floor" BETWEEN 0 AND 20`)
+@Check('ck_departments_service_positive', `"avgServiceTimeMin" > 0`)
+@Check('ck_departments_quota_positive', `"maxQuotaPerSlot" > 0`)
+@Check('department_archive_inactive', `"archived_at" IS NULL OR "isActive" = false`)
+@Check(
+  'departments_canonical_room_type',
+  `"roomType"::text IN ('RECEPTION','TRIAGE','CONSULTATION','LABORATORY','EMERGENCY')`,
+)
 export class Department extends BaseEntity {
   @AfterLoad()
   localizeName() {
@@ -11,7 +21,6 @@ export class Department extends BaseEntity {
   }
 
   @Column({ type: 'varchar', length: 50, unique: true })
-  @Index('idx_departments_code')
   code: string;
 
   @Column({ type: 'varchar', length: 255 })
@@ -24,7 +33,7 @@ export class Department extends BaseEntity {
   })
   roomType: RoomType;
 
-  @Column({ type: 'int', default: 1 })
+  @Column({ type: 'int', default: 0 })
   floor: number;
 
   @Column({ type: 'int', default: 15 })

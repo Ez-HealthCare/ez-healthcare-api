@@ -106,24 +106,26 @@ async function forecastWaiting(
 
   if (window) {
     const [hours, minutes] = window.end.split(':').map(Number);
-    const closesAt = new Date(
+    let closesAt = new Date(
       Date.parse(businessDate + 'T00:00:00Z') - VN_OFFSET_MS + (hours * 60 + minutes) * 60_000,
     );
-    let counterCount = settings.counterCount;
+    let counterCount = 1; // Without assigned shifts all calls share a single queue lock and desk.
     let busySince = hall
       .filter((entry) => entry.status === QueueTicketStatus.CALLED)
       .map((entry) => entry.lastCalledAt);
     if (config.receptionDeskShiftsEnabled) {
-      const { shiftType } = getBusinessTime(now, config.queueIssuanceWindows);
+      const { shiftType, shiftEndsAt } = getBusinessTime(now, config.queueIssuanceWindows);
       if (
         !shiftType ||
+        !shiftEndsAt ||
         hall.some((entry) => entry.status === QueueTicketStatus.CALLED && !entry.receptionDeskCode)
       ) {
         return unavailable;
       }
+      closesAt = new Date(Math.min(closesAt.getTime(), shiftEndsAt.getTime()));
       const desks = await manager.getRepository(ReceptionDeskShift).find({
         where: {
-          businessDate: businessDate,
+          shiftDate: businessDate,
           shiftType,
           acceptingCalls: true,
           receptionist: { isActive: true, role: Role.RECEPTIONIST },

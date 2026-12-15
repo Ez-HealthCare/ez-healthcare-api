@@ -25,6 +25,7 @@ function clinicalService(redFlag = false) {
   };
   const departments = Object.values(DEPARTMENT_CODES).map((code) => ({
     id: code,
+    roomType: SEED_DEPARTMENTS.find((room) => room.code === code)?.roomType,
     code,
     isActive: true,
   }));
@@ -38,6 +39,7 @@ function clinicalService(redFlag = false) {
       save: async (value: any) => ({ id: 'order-1', ...value }),
     } as any,
     {
+      find: async () => savedSteps,
       delete: async () => undefined,
       create: (value: any) => value,
       save: async (value: any) => {
@@ -53,7 +55,14 @@ function clinicalService(redFlag = false) {
       findOne: async ({ where }: any) => departments.find((dept) => dept.code === where.code),
     } as any,
     rules as any,
+    { create: async () => undefined } as never,
   );
+  const catalogQuery = {
+    innerJoinAndSelect: () => catalogQuery,
+    where: () => catalogQuery,
+    setLock: () => catalogQuery,
+    getMany: async () => [],
+  };
   const runtime = service as any;
   runtime.visitRepository.manager = {
     transaction: async (run: any) =>
@@ -61,6 +70,7 @@ function clinicalService(redFlag = false) {
         getRepository: (entity: any) =>
           (
             ({
+              DiagnosticService: { createQueryBuilder: () => catalogQuery },
               Visit: runtime.visitRepository,
               VisitOrder: runtime.orderRepository,
               VisitStep: runtime.stepRepository,

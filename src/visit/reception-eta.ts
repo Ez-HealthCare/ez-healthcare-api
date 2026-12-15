@@ -31,11 +31,12 @@ export function estimateReceptionStarts(
   const duration = serviceMinutes * 60_000;
   if (counterCount <= 0 || calledAt.length > counterCount) return estimates;
 
-  const availability = calledAt.map((called) => (called?.getTime() ?? NaN) + duration);
-  // Without a release or revised estimate, an overdue call has unknown remaining time.
-  if (availability.some((end) => !Number.isFinite(end) || end <= current)) return estimates;
-
-  while (availability.length < counterCount) availability.push(current);
+  // A busy desk with unknown release time remains occupied. Other desks can still serve.
+  const availability = calledAt
+    .map((called) => (called?.getTime() ?? NaN) + duration)
+    .filter((end) => Number.isFinite(end) && end > current);
+  for (let i = calledAt.length; i < counterCount; i++) availability.push(current);
+  if (!availability.length) return estimates;
   for (let index = 0; index < count; index++) {
     const counter = availability.reduce(
       (earliest, time, candidate) => (time < availability[earliest] ? candidate : earliest),

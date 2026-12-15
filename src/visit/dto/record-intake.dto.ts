@@ -1,8 +1,22 @@
+import { ValidateIf } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsArray, IsBoolean, IsNotEmpty, IsOptional, IsString, IsInt, Min } from 'class-validator';
+import {
+  IsArray,
+  IsBoolean,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  IsInt,
+  Min,
+  MaxLength,
+} from 'class-validator';
 import { RecordVitalsDto } from './record-vitals.dto';
 
 export class RecordIntakeDto extends RecordVitalsDto {
+  @IsOptional()
+  @IsBoolean()
+  freeTextSymptomsVerified?: boolean;
+
   @ApiProperty({ description: 'Primary complaint recorded by reception staff' })
   @IsNotEmpty()
   @IsString()
@@ -22,6 +36,11 @@ export class RecordIntakeDto extends RecordVitalsDto {
   @IsBoolean()
   noCurrentSymptoms?: boolean;
 
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  patientNote?: string;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
@@ -30,17 +49,18 @@ export class RecordIntakeDto extends RecordVitalsDto {
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()
-  symptomDuration?: string;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
   symptomSeverity?: string;
 
   @ApiPropertyOptional({ type: [String] })
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsArray()
+  @IsString({ each: true })
   allergies?: string[];
+
+  @ApiPropertyOptional()
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsBoolean()
+  isPregnant?: boolean;
 
   @ApiPropertyOptional()
   @IsOptional()

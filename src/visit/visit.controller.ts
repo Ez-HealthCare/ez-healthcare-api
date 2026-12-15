@@ -123,9 +123,12 @@ export class VisitController {
 
   @Post(':id/triage/start')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.NURSE, Role.ADMIN)
-  startTriage(@Param('id', new ParseUUIDPipe()) id: string) {
-    return this.receptionService.startTriage(id);
+  @Roles(Role.NURSE)
+  startTriage(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Request() req: { user: { id: string; role: Role } },
+  ) {
+    return this.receptionService.startTriage(id, req.user);
   }
 
   @Get('me/current')
@@ -200,8 +203,8 @@ export class VisitController {
   @Roles(Role.NURSE, Role.ADMIN)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Nurse: retrieve triage waiting queue' })
-  getTriageQueue() {
-    return this.receptionService.getTriageQueue();
+  getTriageQueue(@Request() req: { user: { id: string; role: Role } }) {
+    return this.receptionService.getTriageQueue(req.user);
   }
 
   @Get('reception/desk')

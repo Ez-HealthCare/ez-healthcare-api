@@ -27,7 +27,7 @@ export class ParaclinicalController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.LAB_TECHNICIAN, Role.DOCTOR, Role.ADMIN)
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Laboratory & Imaging worklist by station or department' })
+  @ApiOperation({ summary: 'Danh sách chỉ định xét nghiệm theo phòng' })
   @ApiQuery({
     name: 'departmentCode',
     required: false,
@@ -37,13 +37,23 @@ export class ParaclinicalController {
   async getWorklist(
     @Query('departmentCode') departmentCode?: string,
     @Query('completed', new DefaultValuePipe(false), ParseBoolPipe) completed?: boolean,
+    @Request() req?: any,
   ) {
-    return this.paraclinicalService.getWorklist(departmentCode, completed);
+    return this.paraclinicalService.getWorklist(departmentCode, completed, req?.user);
+  }
+
+  @Post(':stepId/start')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.LAB_TECHNICIAN)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Bắt đầu thực hiện chỉ định xét nghiệm' })
+  async startExecution(@Param('stepId') stepId: string, @Request() req: any) {
+    return this.paraclinicalService.startExecution(stepId, req.user.id);
   }
 
   @Post(':stepId/result')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.LAB_TECHNICIAN, Role.DOCTOR, Role.ADMIN)
+  @Roles(Role.LAB_TECHNICIAN)
   @ApiBearerAuth()
   @ApiOperation({
     summary: 'Technician: submit, sign and approve diagnostic findings and panic alerts',

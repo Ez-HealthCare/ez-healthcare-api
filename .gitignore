@@ -58,3 +58,24 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 .codex/
 docs
 tests
+tools
+# Version the pilot evaluation bundle while retaining the historical docs ignore policy.
+!/docs/
+/docs/*
+!/docs/README.md
+!/docs/product/
+/docs/product/*
+!/docs/product/pilot-mapping-v1.md
+!/docs/testing/
+/docs/testing/*
+!/docs/testing/PILOT_CLS_RETEST.md
+!/docs/testing/eta-observation-template.json
+!/docs/testing/results/
+/docs/testing/results/*
+!/docs/testing/results/pilot-mapping-eta-v1/
+/docs/testing/results/pilot-mapping-eta-v1/*
+!/docs/testing/results/pilot-mapping-eta-v1/REPORT.md
+!/docs/testing/results/pilot-mapping-eta-v1/mapping-cases.json
+!/docs/testing/results/pilot-mapping-eta-v1/eta-summary.json
+!/docs/product/keyword-rules-v1.md
+!/docs/product/nurse-keyword-review.md

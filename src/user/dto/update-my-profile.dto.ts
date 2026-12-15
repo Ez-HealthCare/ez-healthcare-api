@@ -1,3 +1,6 @@
+import { ValidateIf } from 'class-validator';
+import { IsIn } from 'class-validator';
+import { Transform } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   ArrayMaxSize,
@@ -16,6 +19,7 @@ export class UpdateMyProfileDto {
   @IsString()
   @IsNotEmpty()
   @MaxLength(255)
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   name: string;
 
   @ApiProperty({ example: '1998-05-20' })
@@ -26,9 +30,10 @@ export class UpdateMyProfileDto {
   @IsString()
   @IsNotEmpty()
   @MaxLength(10)
+  @IsIn(['MALE', 'FEMALE'], { message: 'Vui lòng chọn Nam hoặc Nữ.' })
   gender: string;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsBoolean()
   isPregnant?: boolean;
 

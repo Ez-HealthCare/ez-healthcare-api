@@ -1,3 +1,4 @@
+import { DiagnosticService } from './entities/diagnostic-service.entity';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -14,10 +15,22 @@ export class DepartmentService {
   ) {}
 
   async findAll() {
-    return this.departmentRepository.find({
+    const rooms = await this.departmentRepository.find({
       where: { isActive: true },
       order: { floor: 'ASC', code: 'ASC' },
     });
+    const diagnosticServices = await this.departmentRepository.manager
+      .getRepository(DiagnosticService)
+      .find({ where: { isActive: true }, order: { name: 'ASC' } });
+    return rooms.map((room) => ({
+      ...room,
+      diagnosticServices:
+        room.roomType === 'LABORATORY' && !room.archivedAt
+          ? diagnosticServices
+              .filter((service) => service.departmentId === room.id)
+              .map(({ code, name }) => ({ code, name }))
+          : [],
+    }));
   }
 
   async findByCode(code: string) {

@@ -1,4 +1,5 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { assertClinicCapacity } from './clinic-capacity';
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, Repository } from 'typeorm';
 import { AuditService } from '../common/audit.service';
@@ -42,22 +43,47 @@ export class ClinicQueueService {
       new Date(),
       this.config.queueIssuanceWindows,
     );
-    if (!shiftType) return [];
-    const schedules = await this.schedules.find({
-      where: { doctorId, shiftDate: new Date(businessDate), shiftType },
-      relations: { department: true },
-      order: { shiftType: 'ASC' },
-    });
+    const schedules = shiftType
+      ? await this.schedules.find({
+          where: { doctorId, shiftDate: new Date(businessDate), shiftType },
+          relations: { department: true },
+          order: { shiftType: 'ASC' },
+        })
+      : [];
     for (const schedule of schedules) {
       await this.queue.transaction((manager) =>
         this.assertDoctorAssignment(doctorId, schedule.departmentId, manager),
       );
     }
-    return schedules.map((schedule) => ({
+    const rooms = schedules.map((schedule) => ({
       code: schedule.department.code,
       name: schedule.department.name,
-      shiftType: schedule.shiftType,
+      shiftType: schedule.shiftType as string | null,
+      acceptingNewPatients: true,
     }));
+    const held = await this.schedules.manager.getRepository(Visit).find({
+      where: { currentDoctorId: doctorId, status: VisitStatus.IN_EXAMINATION },
+      relations: { currentDepartment: true },
+    });
+    for (const visit of held) {
+      if (
+        getBusinessTime(visit.createdAt, this.config.queueIssuanceWindows).businessDate !==
+        businessDate
+      )
+        continue;
+      if (
+        visit.currentDepartment &&
+        !rooms.some((room) => room.code === visit.currentDepartment!.code)
+      ) {
+        rooms.push({
+          code: visit.currentDepartment.code,
+          name: visit.currentDepartment.name,
+          shiftType: null,
+          acceptingNewPatients: false,
+        });
+      }
+    }
+    return rooms;
   }
 
   async getQueue(departmentCode: string, actor: { id: string; role: Role }) {
@@ -69,21 +95,44 @@ export class ClinicQueueService {
     if (!department) {
       throw new NotFoundException(`Department with code ${departmentCode} not found`);
     }
+    let acceptingNewPatients = true;
     if (actor.role === Role.DOCTOR) {
-      await this.queue.transaction((manager) =>
-        this.assertDoctorAssignment(actor.id, department.id, manager),
-      );
+      try {
+        await this.queue.transaction((manager) =>
+          this.assertDoctorAssignment(actor.id, department.id, manager),
+        );
+      } catch (error) {
+        if (!(error instanceof ForbiddenException)) throw error;
+        const held = await this.schedules.manager.getRepository(Visit).find({
+          where: {
+            currentDoctorId: actor.id,
+            currentDepartmentId: department.id,
+            status: VisitStatus.IN_EXAMINATION,
+          },
+        });
+        if (
+          !held.some(
+            (visit) =>
+              getBusinessTime(visit.createdAt, this.config.queueIssuanceWindows).businessDate ===
+              businessDate,
+          )
+        )
+          throw error;
+        acceptingNewPatients = false;
+      }
     }
-    const tickets = await this.schedules.manager.getRepository(QueueTicket).find({
-      where: {
-        kind: QueueTicketKind.CLINIC,
-        scopeKey: departmentCode,
-        businessDate,
-        status: In([QueueTicketStatus.ACTIVE, QueueTicketStatus.PAUSED]),
-      },
-      relations: { visit: { patient: true, vital: true, currentDoctor: true } },
-      order: { queuedAt: 'ASC' },
-    });
+    const tickets = acceptingNewPatients
+      ? await this.schedules.manager.getRepository(QueueTicket).find({
+          where: {
+            kind: QueueTicketKind.CLINIC,
+            scopeKey: departmentCode,
+            businessDate,
+            status: In([QueueTicketStatus.ACTIVE, QueueTicketStatus.PAUSED]),
+          },
+          relations: { visit: { patient: true, vital: true, currentDoctor: true } },
+          order: { queuedAt: 'ASC' },
+        })
+      : [];
     const waitingQueue = tickets
       .filter((ticket) =>
         [
@@ -126,17 +175,28 @@ export class ClinicQueueService {
       where: {
         currentDepartmentId: department.id,
         ...(actor.role === Role.DOCTOR ? { currentDoctorId: actor.id } : {}),
-        status: In([
-          VisitStatus.IN_EXAMINATION,
-          VisitStatus.RE_EXAM_CALLING,
-          VisitStatus.PARACLINICAL_PENDING,
-        ]),
+        status: In(
+          acceptingNewPatients
+            ? [
+                VisitStatus.IN_EXAMINATION,
+                VisitStatus.RE_EXAM_CALLING,
+                VisitStatus.PARACLINICAL_PENDING,
+              ]
+            : [VisitStatus.IN_EXAMINATION],
+        ),
       },
       relations: { patient: true, vital: true, currentDoctor: true },
       order: { updatedAt: 'DESC' },
     });
 
-    const activeVisitIds = inProgressVisits.map((v) => v.id);
+    const ownedVisits = acceptingNewPatients
+      ? inProgressVisits
+      : inProgressVisits.filter(
+          (visit) =>
+            getBusinessTime(visit.createdAt, this.config.queueIssuanceWindows).businessDate ===
+            businessDate,
+        );
+    const activeVisitIds = ownedVisits.map((v) => v.id);
     let activeTickets: QueueTicket[] = [];
     if (activeVisitIds.length > 0) {
       activeTickets = await this.schedules.manager.getRepository(QueueTicket).find({
@@ -149,7 +209,7 @@ export class ClinicQueueService {
     }
     const ticketByVisitId = new Map(activeTickets.map((t) => [t.visitId, t]));
 
-    const inProgressQueue = inProgressVisits.map((v) => {
+    const inProgressQueue = ownedVisits.map((v) => {
       const ticket = ticketByVisitId.get(v.id);
       return {
         visitId: v.id,
@@ -210,6 +270,7 @@ export class ClinicQueueService {
       departmentCode: department.code,
       departmentName: department.name,
       queueLength: combinedQueue.length,
+      acceptingNewPatients,
       queue: combinedQueue,
     };
   }
@@ -331,10 +392,11 @@ export class ClinicQueueService {
         {
           userId: visit.patientId,
           visitId: visit.id,
+          eventKey: `${ticket.id}:${ticket.queuedAt?.toISOString()}:${ticket.callAttempts}`,
           type: absent ? 'TEMPORARILY_ABSENT' : 'PATIENT_CALLED',
           title: absent ? 'Tạm vắng' : 'Đến lượt khám',
           message: absent
-            ? `Bạn đã vắng mặt sau ${ticket.callAttempts} lần gọi. Vui lòng liên hệ lễ tân.`
+            ? `Bạn đã vắng mặt sau ${ticket.callAttempts} lần gọi. Khi quay lại, hãy báo có mặt trên trang chủ.`
             : `Mời số ${visit.clinicTicketNumber} vào phòng khám.`,
         },
         manager,
@@ -385,7 +447,10 @@ export class ClinicQueueService {
       if (visit.status === VisitStatus.RE_EXAM_CALLING) {
         await manager
           .getRepository(VisitStep)
-          .update({ visitId: id, isReExam: true }, { status: StepStatus.IN_PROGRESS });
+          .update(
+            { visitId: id, isReExam: true, status: In([StepStatus.PENDING, StepStatus.WAITING]) },
+            { status: StepStatus.IN_PROGRESS },
+          );
       }
       visit.status = VisitStatus.IN_EXAMINATION;
       visit.clinicStartedAt = new Date();
@@ -444,6 +509,7 @@ export class ClinicQueueService {
               userId: doctorId,
               visitId: id,
               type: 'PATIENT_RETURN_REPORTED',
+              eventKey: visit.returnReportedAt.toISOString(),
               title: 'Người bệnh báo đã quay lại',
               message:
                 'Số ' +
@@ -500,6 +566,7 @@ export class ClinicQueueService {
           userId: visit.patientId,
           visitId: id,
           type: 'VISIT_REQUEUED',
+          eventKey: `${ticket.id}:${ticket.queuedAt.toISOString()}`,
           title: 'Đã đưa lại vào hàng đợi',
           message: `Số ${visit.clinicTicketNumber} đã được đưa về cuối hàng đợi.`,
           metadata: { reason: dto.reason },
@@ -549,11 +616,13 @@ export class ClinicQueueService {
           );
         }
         await this.assertDoctorAssignment(actor.id, visit.currentDepartmentId, manager);
-        const target = await manager
-          .getRepository(Department)
-          .findOne({ where: { code: dto.targetDepartmentCode, isActive: true } });
+        const target = await manager.getRepository(Department).findOne({
+          where: { code: dto.targetDepartmentCode },
+          lock: { mode: 'pessimistic_write' },
+        });
         if (!target)
           throw new NotFoundException(`Target clinic ${dto.targetDepartmentCode} not found`);
+        const capacity = await assertClinicCapacity(manager, target, businessDate, id);
         const sequence = await this.queue.nextSequence(
           manager,
           QueueTicketKind.CLINIC,
@@ -580,13 +649,14 @@ export class ClinicQueueService {
             idempotencyKey,
             operation,
             requestFingerprint: fingerprint,
-            queuedAt: new Date(),
+            createdAt: capacity.admittedAt,
+            queuedAt: capacity.admittedAt,
             expiresAt,
           }),
         );
         Object.assign(visit, {
           currentDepartmentId: target.id,
-          currentDoctorId: undefined,
+          currentDoctorId: null,
           clinicTicketNumber: displayNumber,
           status: VisitStatus.CLINIC_WAITING,
           clinicArrivedAt: null,
@@ -599,8 +669,9 @@ export class ClinicQueueService {
           {
             userId: visit.patientId,
             visitId: id,
-            type: 'CLINIC_ASSIGNED',
-            title: 'Đã phân phòng khám',
+            type: 'CLINIC_TRANSFERRED',
+            eventKey: ticket.id,
+            title: 'Đã chuyển phòng khám',
             message: `${target.name}: số khám ${displayNumber}.`,
           },
           manager,
