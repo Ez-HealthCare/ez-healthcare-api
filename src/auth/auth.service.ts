@@ -25,7 +25,9 @@ import { LoginStaffDto } from './dto/login-staff.dto';
 import { LoginDto } from './dto/login.dto';
 import { RegisterPatientDto } from './dto/register-patient.dto';
 import { VerifyRegisterDto } from './dto/verify-register.dto';
+import { ChangeInitialPasswordDto } from './dto/change-initial-password.dto';
 import { toMeResponse } from '../common/dto/response.dto';
+import { AuditService } from '../common/audit.service';
 import { BrevoMailService } from './brevo-mail.service';
 import {
   ACCESS_SECONDS,
@@ -59,6 +61,7 @@ export class AuthService {
     @InjectRepository(AuthSession) private readonly sessions: Repository<AuthSession>,
     private readonly config: ApiConfigService,
     @Optional() brevoMail?: BrevoMailService,
+    @Optional() private readonly audit?: AuditService,
   ) {
     this.brevoMail = brevoMail || new BrevoMailService(this.config);
   }
@@ -495,5 +498,44 @@ export class AuthService {
     const user = await this.users.findOne({ where: { id, isActive: true } });
     if (!user) throw new UnauthorizedException('Account is inactive.');
     return toMeResponse(user);
+  }
+
+  async changeInitialPassword(userId: string, dto: ChangeInitialPasswordDto) {
+    const user = await this.users
+      .createQueryBuilder('user')
+      .addSelect('user.password')
+      .where('user.id = :id', { id: userId })
+      .getOne();
+
+    if (!user || !user.isActive) {
+      throw new UnauthorizedException('Tài khoản không tồn tại hoặc đã bị khóa.');
+    }
+    if (!user.mustChangePassword) {
+      throw new ConflictException('Tài khoản đã được kích hoạt trước đó.');
+    }
+    if (user.password && (await bcrypt.compare(dto.newPassword, user.password))) {
+      throw new BadRequestException('Mật khẩu mới không được trùng với mật khẩu tạm thời.');
+    }
+
+    const hashedPassword = await bcrypt.hash(dto.newPassword, 10);
+    await this.users.update(
+      { id: user.id },
+      { password: hashedPassword, mustChangePassword: false },
+    );
+    await this.sessions.update({ userId: user.id, revokedAt: IsNull() }, { revokedAt: new Date() });
+
+    if (this.audit) {
+      await this.audit.log({
+        action: 'ACTIVATE_STAFF_ACCOUNT',
+        actorId: user.id,
+        actorRole: user.role,
+        targetEntityType: 'User',
+        targetEntityId: user.id,
+        metadata: { email: user.email, role: user.role },
+      });
+    }
+
+    user.mustChangePassword = false;
+    return this.createSession(user, false);
   }
 }

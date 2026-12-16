@@ -42,6 +42,7 @@ export interface MeResponseDto {
   name: string;
   role: string;
   profileComplete: boolean;
+  mustChangePassword: boolean;
 }
 
 // ─── Visit Dossier ───────────────────────────────────────────────────────────
@@ -190,6 +191,7 @@ export function toMeResponse(user: any): MeResponseDto | undefined {
     name: user.name,
     role: user.role,
     profileComplete: user.role !== 'PATIENT' || isPatientProfileComplete(user),
+    mustChangePassword: Boolean(user.mustChangePassword),
   };
 }
 

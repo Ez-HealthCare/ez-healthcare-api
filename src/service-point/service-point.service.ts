@@ -128,11 +128,15 @@ export class ServicePointService {
         [input.pointId],
       );
       const [nurse] = await m.query(
-        `SELECT id FROM users WHERE id=$1 AND role='NURSE' AND "isActive"=true`,
+        `SELECT id, "mustChangePassword" FROM users WHERE id=$1 AND role='NURSE' AND "isActive"=true`,
         [input.nurseId],
       );
       if (!point || !nurse)
         throw new BadRequestException('Chọn bàn hoạt động và Điều dưỡng đang hoạt động.');
+      if (nurse.mustChangePassword)
+        throw new ConflictException(
+          'Nhân viên chưa đổi mật khẩu kích hoạt tài khoản, chưa thể xếp lịch trực.',
+        );
       const [existing] = await m.query(
         'SELECT id FROM nurse_desk_shifts WHERE shift_date=$1 AND shift_type=$2 AND (point_id=$3 OR nurse_id=$4)',
         [input.shiftDate, input.shiftType, input.pointId, input.nurseId],
