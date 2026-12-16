@@ -1,3 +1,4 @@
+import { insertAccount } from '../src/database/insert-account';
 import { ReceptionDeskShift } from '../src/visit/entities/reception-desk-shift.entity';
 import { VisitStep } from '../src/visit/entities/visit-step.entity';
 import { StepStatus } from '../src/visit/enums/step-status.enum';
@@ -32,6 +33,7 @@ isolatedDescribe('Phase 1–3 isolated PostgreSQL workflow', () => {
   let nurse: User, receptionist: User, doctor: User, patient: User;
   let nurseCookie: string, deskCookie: string, patientCookie: string;
   let visitId: string;
+  let specialtyId: string;
   const asUser = async (user: User) => {
     const session = await db.getRepository(AuthSession).save({
       userId: user.id,
@@ -43,16 +45,19 @@ isolatedDescribe('Phase 1–3 isolated PostgreSQL workflow', () => {
     return 'ez_access=' + jwt.sign({ sub: user.id, sid: session.id });
   };
   const user = (role: Role, suffix: string) =>
-    db.getRepository(User).save({
-      email: suffix + '@phase123.test',
-      name: 'Kiểm thử ' + suffix,
-      role,
-      isActive: true,
-      phone: '0901234567',
-      gender: 'FEMALE',
-      dateOfBirth: new Date('1990-01-01'),
-      nationalId: suffix === 'patient' ? '123456789012' : undefined,
-    });
+    db.transaction((m) =>
+      insertAccount(m, {
+        email: suffix + '@phase123.test',
+        name: 'Kiểm thử ' + suffix,
+        role,
+        specialtyId: role === Role.DOCTOR ? specialtyId : null,
+        isActive: true,
+        phone: '0901234567',
+        gender: 'FEMALE',
+        dateOfBirth: new Date('1990-01-01'),
+        nationalId: suffix === 'patient' ? '123456789012' : undefined,
+      }),
+    );
   const normal = {
     chiefComplaint: 'Ho kéo dài',
     symptomCodes: ['COUGH'],
@@ -74,6 +79,7 @@ isolatedDescribe('Phase 1–3 isolated PostgreSQL workflow', () => {
     db = module.get(DataSource);
     jwt = module.get(JwtService);
     await db.query('TRUNCATE TABLE users, departments, triage_rules, visits CASCADE');
+    specialtyId = (await db.query("SELECT id FROM specialties WHERE code='HH'"))[0].id;
     [nurse, receptionist, doctor, patient] = await Promise.all([
       user(Role.NURSE, 'nurse'),
       user(Role.RECEPTIONIST, 'desk'),
@@ -89,6 +95,7 @@ isolatedDescribe('Phase 1–3 isolated PostgreSQL workflow', () => {
       code: 'P.501',
       name: 'Phòng Hô hấp kiểm thử',
       roomType: RoomType.CONSULTATION,
+      specialtyId,
       isActive: true,
       maxQuotaPerSlot: 30,
       avgServiceTimeMin: 15,
@@ -98,6 +105,7 @@ isolatedDescribe('Phase 1–3 isolated PostgreSQL workflow', () => {
       code: 'P.502',
       name: 'Phòng khác kiểm thử',
       roomType: RoomType.CONSULTATION,
+      specialtyId,
       isActive: true,
       maxQuotaPerSlot: 30,
       avgServiceTimeMin: 15,
@@ -127,16 +135,18 @@ isolatedDescribe('Phase 1–3 isolated PostgreSQL workflow', () => {
       nurse &&
       receptionist
     ) {
-      const browserPatient = await db.getRepository(User).save({
-        email: 'browser@phase123.test',
-        name: 'Nguyễn An Kiểm Thử',
-        role: Role.PATIENT,
-        isActive: true,
-        phone: '0901234567',
-        gender: 'FEMALE',
-        dateOfBirth: new Date('1990-01-01'),
-        nationalId: '211111111111',
-      });
+      const browserPatient = await db.transaction((m) =>
+        insertAccount(m, {
+          email: 'browser@phase123.test',
+          name: 'Nguyễn An Kiểm Thử',
+          role: Role.PATIENT,
+          isActive: true,
+          phone: '0901234567',
+          gender: 'FEMALE',
+          dateOfBirth: new Date('1990-01-01'),
+          nationalId: '211111111111',
+        }),
+      );
       const v = await db.getRepository(Visit).save({
         patientId: browserPatient.id,
         hallTicketNumber: 'A-UI123',

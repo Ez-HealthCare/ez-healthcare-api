@@ -1,5 +1,6 @@
 import { vietnameseDepartmentName } from '../department-labels';
-import { AfterLoad, Check, Column, Entity } from 'typeorm';
+import { Specialty } from '../../database/entities/profile.entity';
+import { ForeignKey, AfterLoad, Check, Column, Entity } from 'typeorm';
 import { BaseEntity } from '../../database/entities/base.entity';
 import { RoomType } from '../enums/room-type.enum';
 
@@ -14,7 +15,12 @@ import { RoomType } from '../enums/room-type.enum';
   'departments_canonical_room_type',
   `"roomType"::text IN ('RECEPTION','TRIAGE','CONSULTATION','LABORATORY','EMERGENCY')`,
 )
+@Check('consultation_specialty', `("roomType"='CONSULTATION') = (specialty_id IS NOT NULL)`)
 export class Department extends BaseEntity {
+  @ForeignKey(() => Specialty)
+  @Column({ name: 'specialty_id', type: 'uuid', nullable: true })
+  specialtyId?: string | null;
+
   @AfterLoad()
   localizeName() {
     if (this.name) this.name = vietnameseDepartmentName(this.name);

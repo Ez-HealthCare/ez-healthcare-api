@@ -1,3 +1,6 @@
+import { PrepareSpecialties1792550000000 } from '../dist/database/migrations/1792550000000-PrepareSpecialties.js';
+import { StaffRoles1792560000000 } from '../dist/database/migrations/1792560000000-StaffRoles.js';
+import { insertAccount } from '../dist/database/insert-account.js';
 import { RemoveUnverifiedOrigin1792520000000 } from '../dist/database/migrations/1792520000000-RemoveUnverifiedOrigin.js';
 import { SplitProfiles1792530000000 } from '../dist/database/migrations/1792530000000-SplitProfiles.js';
 // Run only against a disposable PostgreSQL database named role_qa.
@@ -18,7 +21,10 @@ assert.ok(process.env.DB_PORT, 'Specify the ephemeral QA PostgreSQL port');
 const migrations = (await readdir(new URL('../dist/database/migrations/', import.meta.url)))
   .filter(
     (f) =>
-      f.endsWith('.js') && !/(ProtectAccountRoles|RemoveUnverifiedOrigin|SplitProfiles)/.test(f),
+      f.endsWith('.js') &&
+      !/(ProtectAccountRoles|RemoveUnverifiedOrigin|SplitProfiles|PrepareSpecialties|StaffRoles)/.test(
+        f,
+      ),
   )
   .map((f) =>
     new URL('../dist/database/migrations/' + f, import.meta.url).pathname.replace(
@@ -30,8 +36,8 @@ const ds = new DataSource({
   type: 'postgres',
   host: '127.0.0.1',
   port: Number(process.env.DB_PORT),
-  username: 'postgres',
-  password: 'role_qa_only',
+  username: process.env.DB_USERNAME ?? 'postgres',
+  password: process.env.DB_PASSWORD ?? 'role_qa_only',
   database: 'role_qa',
   entities: [
     new URL('../dist/**/*.entity.js', import.meta.url).pathname.replace(/^\/([A-Z]:)/, '$1'),
@@ -78,17 +84,6 @@ try {
   const users = ds.getRepository(User),
     audit = new AuditService(ds.getRepository(AuditLog));
   const actor = { id: admin.id, role: 'ADMIN' };
-  const user = async (role, extra = {}) => {
-    const id = randomUUID();
-    await ds.query('INSERT INTO users(id,email,name,role,"isActive") VALUES($1,$2,$3,$4,$5)', [
-      id,
-      id + '@example.test',
-      'QA ' + role,
-      role,
-      extra.isActive ?? true,
-    ]);
-    return users.findOneByOrFail({ id });
-  };
   const change = (target, role, extra = {}) =>
     updateManagedAccount(
       users,
@@ -139,12 +134,65 @@ try {
     await new RemoveUnverifiedOrigin1792520000000().up(manager.queryRunner);
     await new SplitProfiles1792530000000().up(manager.queryRunner);
   });
+  await ds.transaction((m) => new PrepareSpecialties1792550000000().up(m.queryRunner));
+  const staffRoles = new StaffRoles1792560000000();
+  await check('migration waits for explicit doctor mapping and keeps existing users', async () => {
+    await ds.query("UPDATE users SET role='DOCTOR' WHERE id=$1", [known.id]);
+    await reject(
+      () => ds.transaction((m) => staffRoles.up(m.queryRunner)),
+      /Map staff.specialty_id/,
+    );
+    await ds.query(
+      "UPDATE staff SET specialty_id=(SELECT id FROM specialties WHERE code='NTQ') WHERE user_id=$1",
+      [known.id],
+    );
+    await ds.transaction((m) => staffRoles.up(m.queryRunner));
+    assert.equal((await users.findOneByOrFail({ id: known.id })).role, 'DOCTOR');
+  });
+  const [{ id: specialtyId }] = await ds.query("SELECT id FROM specialties WHERE code='NTQ'");
+  const user = (role, extra = {}) =>
+    ds.transaction((m) =>
+      insertAccount(m, {
+        email: randomUUID() + '@example.test',
+        name: 'QA ' + role,
+        role,
+        specialtyId: role === 'DOCTOR' ? specialtyId : null,
+        isActive: extra.isActive ?? true,
+      }),
+    );
+  await check('inactive doctors need a specialty to reactivate via API or SQL', async () => {
+    const doctor = await user('DOCTOR', { isActive: false });
+    await ds.query('UPDATE staff SET specialty_id=NULL WHERE user_id=$1', [doctor.id]);
+    const unlock = () => updateManagedAccount(users, audit, doctor.id, { isActive: true }, actor);
+    await reject(unlock, /chuyên khoa/);
+    await reject(
+      () => ds.query('UPDATE users SET "isActive"=true WHERE id=$1', [doctor.id]),
+      /chuyên khoa/,
+    );
+    await updateManagedAccount(users, audit, doctor.id, { specialtyId }, actor);
+    await unlock();
+    await reject(
+      () => ds.query('UPDATE staff SET specialty_id=NULL WHERE user_id=$1', [doctor.id]),
+      /chuyên khoa/,
+    );
+    assert.equal((await users.findOneByOrFail({ id: doctor.id })).isActive, true);
+  });
   const nurse = await user('NURSE');
+  await check('account needs a profile at commit', async () => {
+    await reject(
+      () => ds.query("INSERT INTO users(email,name) VALUES('missing@example.test','Missing')"),
+      /Exactly one profile/,
+    );
+  });
   await check('staff membership is exclusive and immutable', async () => {
     assert.equal((await ds.query('SELECT FROM staff WHERE user_id=$1', [nurse.id])).length, 1);
     await reject(
       () => ds.query('INSERT INTO patients(user_id) VALUES ($1)', [nurse.id]),
       /mismatch/,
+    );
+    await reject(
+      () => ds.query("UPDATE staff SET staff_code='NV999' WHERE user_id=$1", [nurse.id]),
+      /Immutable staff code/,
     );
     await reject(() => ds.query('DELETE FROM staff WHERE user_id=$1', [nurse.id]), /remove active/);
   });
@@ -153,16 +201,16 @@ try {
     await reject(() => change(patient, 'DOCTOR'), /bệnh nhân/);
     await reject(() => change(patient, 'ADMIN', { confirmAdminGrant: true }), /bệnh nhân/);
     await reject(
-      () => ds.query(`UPDATE users SET role='ADMIN' WHERE id=$1`, [patient.id]),
-      /bệnh nhân/,
+      () => ds.query(`INSERT INTO staff(user_id,role) VALUES ($1,'ADMIN')`, [patient.id]),
+      /mismatch/,
     );
     assert.equal((await users.findOneByOrFail({ id: patient.id })).role, 'PATIENT');
   });
   await check('staff cannot become Patient', async () => {
     await reject(() => change(nurse, 'PATIENT'), /Không hỗ trợ/);
     await reject(
-      () => ds.query("UPDATE users SET role='PATIENT' WHERE id=$1", [nurse.id]),
-      /bệnh nhân/,
+      () => ds.query("UPDATE staff SET role='PATIENT' WHERE user_id=$1", [nurse.id]),
+      /staff_role_enum/,
     );
   });
   await check(
@@ -196,7 +244,8 @@ try {
     },
   );
   const [dept] = await ds.query(
-    `INSERT INTO departments(code,name,"roomType",floor,"avgServiceTimeMin","maxQuotaPerSlot","isActive") VALUES('QA.ROLE','Role QA','CONSULTATION',1,15,40,true) RETURNING id`,
+    `INSERT INTO departments(specialty_id,code,name,"roomType",floor,"avgServiceTimeMin","maxQuotaPerSlot","isActive") VALUES($1,'QA.ROLE','Role QA','CONSULTATION',1,15,40,true) RETURNING id`,
+    [specialtyId],
   );
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }).format(
     new Date(),
@@ -206,6 +255,17 @@ try {
       `INSERT INTO doctor_schedules(doctor_id,department_id,"shiftDate","shiftType","slotDurationMin","maxQuota") VALUES($1,$2,$3,'MORNING',15,40)`,
       [doctor.id, dept.id, today],
     );
+  await check('database rejects pending activation and mismatched specialties', async () => {
+    const doctor = await user('DOCTOR');
+    await ds.query('UPDATE users SET "mustChangePassword"=true WHERE id=$1', [doctor.id]);
+    await reject(() => schedule(doctor), /vai trò/);
+    await ds.query('UPDATE users SET "mustChangePassword"=false WHERE id=$1', [doctor.id]);
+    await ds.query(
+      "UPDATE staff SET specialty_id=(SELECT id FROM specialties WHERE code='TM') WHERE user_id=$1",
+      [doctor.id],
+    );
+    await reject(() => schedule(doctor), /Chuyên khoa/);
+  });
   await check('doctor schedule prevents role change and deactivation', async () => {
     const doctor = await user('DOCTOR');
     await schedule(doctor);
@@ -266,7 +326,10 @@ try {
       [step.id, tech.id],
     );
     await reject(() => change(tech, 'NURSE'), /CLS chưa hoàn tất/);
-    await ds.query('UPDATE paraclinical_results SET "approvedAt"=now() WHERE id=$1', [result.id]);
+    await ds.query(
+      'UPDATE paraclinical_results SET findings=\'Test result\', "approvedAt"=now() WHERE id=$1',
+      [result.id],
+    );
     await ds.query("UPDATE visit_steps SET status='COMPLETED' WHERE id=$1", [step.id]);
     await change(tech, 'NURSE');
     assert.equal(
@@ -322,6 +385,7 @@ try {
             role: 'DOCTOR',
             expectedRole: 'NURSE',
             roleChangeReason: 'QA',
+            specialtyId,
             handoverConfirmed: true,
           },
           actor,
@@ -360,9 +424,9 @@ try {
       );
       assert.equal(result.filter((r) => r.status === 'fulfilled').length, 1);
       assert.equal(
-        (await ds.query('SELECT role FROM users WHERE id=ANY($1::uuid[])', [[a.id, b.id]])).filter(
-          (u) => u.role === 'ADMIN',
-        ).length,
+        (
+          await ds.query('SELECT role FROM account_roles WHERE id=ANY($1::uuid[])', [[a.id, b.id]])
+        ).filter((u) => u.role === 'ADMIN').length,
         1,
       );
     },
@@ -374,7 +438,7 @@ try {
       const outcomes = await Promise.allSettled([change(d, 'NURSE'), schedule(d)]);
       assert.equal(outcomes.filter((r) => r.status === 'fulfilled').length, 1);
       const rows = await ds.query(
-        'SELECT u.role FROM doctor_schedules s JOIN users u ON u.id=s.doctor_id WHERE s.doctor_id=$1',
+        'SELECT u.role FROM doctor_schedules s JOIN account_roles u ON u.id=s.doctor_id WHERE s.doctor_id=$1',
         [d.id],
       );
       if (rows.length) assert.equal(rows[0].role, 'DOCTOR');
@@ -387,22 +451,28 @@ try {
     await reject(() => visit(null, n.id), /Điều dưỡng/);
   });
   await check('last active Admin cannot be removed even through SQL bypass', async () => {
-    await ds.query(`UPDATE users SET "isActive"=false WHERE role='ADMIN' AND id<>$1`, [admin.id]);
+    await ds.query(
+      `UPDATE users SET "isActive"=false WHERE id IN (SELECT user_id FROM staff WHERE role='ADMIN') AND id<>$1`,
+      [admin.id],
+    );
     await reject(
-      () => ds.query(`UPDATE users SET role='NURSE' WHERE id=$1`, [admin.id]),
+      () => ds.query(`UPDATE staff SET role='NURSE' WHERE user_id=$1`, [admin.id]),
       /ít nhất một Admin/,
     );
   });
   await check('migration down/up is reversible without deleting account records', async () => {
-    const count = await users.count();
-    const qr = ds.createQueryRunner();
-    await qr.connect();
-    await qr.startTransaction();
-    await migration.down(qr);
-    await migration.up(qr);
-    await qr.commitTransaction();
-    await qr.release();
-    assert.equal(await users.count(), count);
+    const snapshot = () =>
+      ds.query(
+        'SELECT a.id,a.role,s.staff_code,s.specialty_id FROM account_roles a LEFT JOIN staff s ON s.user_id=a.id ORDER BY a.id',
+      );
+    const before = await snapshot();
+    await ds.transaction((m) => staffRoles.down(m.queryRunner));
+    assert.deepEqual(
+      await ds.query('SELECT id,role FROM users ORDER BY id'),
+      before.map(({ id, role }) => ({ id, role })),
+    );
+    await ds.transaction((m) => staffRoles.up(m.queryRunner));
+    assert.deepEqual(await snapshot(), before);
   });
   console.log(
     JSON.stringify({ ok: true, passed, database: 'disposable role_qa', realDataChanged: false }),

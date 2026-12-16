@@ -128,7 +128,7 @@ export class ServicePointService {
         [input.pointId],
       );
       const [nurse] = await m.query(
-        `SELECT id, "mustChangePassword" FROM users WHERE id=$1 AND role='NURSE' AND "isActive"=true`,
+        `SELECT id, "mustChangePassword" FROM account_roles WHERE id=$1 AND role='NURSE' AND "isActive"=true`,
         [input.nurseId],
       );
       if (!point || !nurse)

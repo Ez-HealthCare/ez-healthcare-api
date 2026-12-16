@@ -18,12 +18,23 @@ export class User extends BaseEntity {
   @Column({ type: 'varchar', length: 255 })
   name: string;
 
-  @Column({
-    type: 'enum',
-    enum: Role,
-    default: Role.PATIENT,
+  @VirtualColumn({
+    type: 'varchar',
+    query: (alias) => `SELECT a.role FROM account_roles a WHERE a.id = ${alias}."id"`,
   })
   role: Role;
+
+  @VirtualColumn({
+    type: 'varchar',
+    query: (alias) => `SELECT s.staff_code FROM staff s WHERE s.user_id = ${alias}."id"`,
+  })
+  staffCode?: string;
+
+  @VirtualColumn({
+    type: 'uuid',
+    query: (alias) => `SELECT s.specialty_id FROM staff s WHERE s.user_id = ${alias}."id"`,
+  })
+  specialtyId?: string | null;
 
   @Column({ type: 'varchar', length: 12, unique: true, nullable: true })
   nationalId?: string;

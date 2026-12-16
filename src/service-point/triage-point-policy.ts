@@ -7,7 +7,7 @@ import { Role } from '../user/enums/role.enum';
 export type PointActor = { id: string; role: Role };
 export async function activeTriageShifts(manager: EntityManager, now = new Date()) {
   return manager.query(
-    `SELECT s.*,p.name,p.code,p.location FROM nurse_desk_shifts s JOIN service_points p ON p.id=s.point_id JOIN users u ON u.id=s.nurse_id WHERE p.status='ACTIVE' AND u."isActive"=true AND u.role='NURSE' AND s.accepting_calls=true AND s.shift_starts_at <= $1 AND s.shift_ends_at > $1`,
+    `SELECT s.*,p.name,p.code,p.location FROM nurse_desk_shifts s JOIN service_points p ON p.id=s.point_id JOIN account_roles u ON u.id=s.nurse_id WHERE p.status='ACTIVE' AND u."isActive"=true AND u.role='NURSE' AND s.accepting_calls=true AND s.shift_starts_at <= $1 AND s.shift_ends_at > $1`,
     [now],
   );
 }
@@ -20,7 +20,7 @@ export async function assertTriageOwner(manager: EntityManager, visit: Visit, ac
       'Lượt này chưa được nhận bởi bạn hoặc đang do Điều dưỡng khác phụ trách.',
     );
   const [user] = await manager.query(
-    `SELECT id FROM users WHERE id=$1 AND role='NURSE' AND "isActive"=true`,
+    `SELECT id FROM account_roles WHERE id=$1 AND role='NURSE' AND "isActive"=true`,
     [actor.id],
   );
   if (!user) throw new ForbiddenException('Tài khoản Điều dưỡng không còn hoạt động.');

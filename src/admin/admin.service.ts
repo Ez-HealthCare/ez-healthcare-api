@@ -1,3 +1,6 @@
+import { insertAccount } from '../database/insert-account';
+import { Specialty } from '../database/entities/profile.entity';
+import { validateSpecialty } from './specialty';
 import { isPastAdminShift } from './schedule-policy';
 import { updateSystemConfig } from './system-config-lifecycle';
 import { createReceptionDeskShift, deleteReceptionDeskShift } from './reception-shift-lifecycle';
@@ -120,13 +123,16 @@ export class AdminService {
     if (query.search?.trim()) {
       const term = `%${query.search.trim()}%`;
       qb.andWhere(
-        '(user.name ILIKE :term OR user.email ILIKE :term OR user.phone ILIKE :term OR user.nationalId ILIKE :term)',
+        '(user.name ILIKE :term OR user.email ILIKE :term OR user.phone ILIKE :term OR user.nationalId ILIKE :term OR EXISTS (SELECT FROM staff s WHERE s.user_id="user".id AND s.staff_code ILIKE :term))',
         { term },
       );
     }
 
     if (query.role) {
-      qb.andWhere('user.role = :role', { role: query.role });
+      qb.andWhere(
+        'EXISTS (SELECT FROM account_roles ar WHERE ar.id="user".id AND ar.role = :role)',
+        { role: query.role },
+      );
     }
 
     if (query.isActive !== undefined) {
@@ -161,10 +167,8 @@ export class AdminService {
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(temporaryPassword, salt);
 
-    const runCreate = async (
-      users: Repository<User>,
-      queryFn?: (sql: string, params: unknown[]) => Promise<unknown>,
-    ) => {
+    const { saved, mailResult } = await this.userRepository.manager.transaction(async (manager) => {
+      const users = manager.getRepository(User);
       const existingEmail = await users.findOne({ where: { email } });
       if (existingEmail) {
         throw new ConflictException(`Email ${email} đã được sử dụng.`);
@@ -186,7 +190,13 @@ export class AdminService {
         }
       }
 
-      const user = users.create({
+      const specialtyId = await validateSpecialty(
+        manager,
+        dto.role === Role.DOCTOR,
+        dto.specialtyId,
+      );
+      const saved = await insertAccount(manager, {
+        specialtyId,
         email,
         password: hashedPassword,
         name: dto.name.trim(),
@@ -197,14 +207,7 @@ export class AdminService {
         dateOfBirth: dto.dateOfBirth ? new Date(dto.dateOfBirth) : null,
         isActive: true,
         mustChangePassword: true,
-      } as Partial<User>) as User;
-
-      const saved = await users.save(user);
-      if (queryFn) {
-        await queryFn(`INSERT INTO staff (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING`, [
-          saved.id,
-        ]);
-      }
+      } as Partial<User> & { role: Role });
 
       let mailResult: { sent: boolean; debugTemporaryPassword?: string } = { sent: false };
       if (this.brevoMail && this.config) {
@@ -226,13 +229,7 @@ export class AdminService {
       }
 
       return { saved, mailResult };
-    };
-
-    const { saved, mailResult } = this.userRepository.manager?.transaction
-      ? await this.userRepository.manager.transaction((manager) =>
-          runCreate(manager.getRepository(User), (sql, params) => manager.query(sql, params)),
-        )
-      : await runCreate(this.userRepository);
+    });
 
     await this.audit.log({
       action: 'CREATE_STAFF_USER',
@@ -382,6 +379,13 @@ export class AdminService {
       throw e;
     }
   }
+  listSpecialties() {
+    return this.departmentRepository.manager.find(Specialty, {
+      where: { isActive: true },
+      order: { name: 'ASC' },
+    });
+  }
+
   async listDepartments(archived = false) {
     return await this.departmentRepository.find({
       where: { archivedAt: archived ? Not(IsNull()) : IsNull() },
@@ -397,7 +401,13 @@ export class AdminService {
       throw new ConflictException(`Phòng khám với mã ${dto.code} đã tồn tại trong danh mục.`);
     }
 
+    const specialtyId = await validateSpecialty(
+      this.departmentRepository.manager,
+      dto.roomType === RoomType.CONSULTATION,
+      dto.specialtyId,
+    );
     const dept = this.departmentRepository.create({
+      specialtyId,
       code: dto.code.trim(),
       name: vietnameseDepartmentName(dto.name.trim()),
       roomType: dto.roomType,
@@ -488,6 +498,9 @@ export class AdminService {
           'Nhân viên chưa đổi mật khẩu kích hoạt tài khoản, chưa thể xếp lịch trực.',
         );
 
+      if (!doctor.specialtyId || doctor.specialtyId !== dept.specialtyId)
+        throw new ConflictException('Chuyên khoa của bác sĩ không khớp phòng khám.');
+      await validateSpecialty(manager, true, doctor.specialtyId);
       const collision = await scheduleRepository.findOne({
         where: {
           doctorId: dto.doctorId,
@@ -580,7 +593,7 @@ export class AdminService {
         .createQueryBuilder('user')
         .select('user.role', 'role')
         .addSelect('COUNT(*)', 'count')
-        .groupBy('user.role')
+        .groupBy('1')
         .getRawMany(),
     ]);
 
