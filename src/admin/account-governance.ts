@@ -47,12 +47,8 @@ export async function updateManagedAccount(
     }
 
     if (roleChanged) {
-      if (previousRole === Role.PATIENT || user.accountOrigin === 'PATIENT')
+      if (previousRole === Role.PATIENT)
         throw new BadRequestException('Tài khoản bệnh nhân phải giữ cố định vai trò Patient.');
-      if (user.accountOrigin !== 'STAFF')
-        throw new ConflictException(
-          'Chưa xác minh nguồn gốc tài khoản cũ. Cần đối soát trước khi đổi vai trò.',
-        );
       if (!STAFF_ROLES.includes(dto.role!) || !STAFF_ROLES.includes(previousRole))
         throw new BadRequestException('Không hỗ trợ chuyển đổi vai trò này.');
       if (dto.expectedRole !== previousRole)

@@ -1,7 +1,15 @@
 import { IsIn } from 'class-validator';
 import { Transform } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEmail, IsEnum, IsNotEmpty, IsOptional, IsString, MinLength } from 'class-validator';
+import {
+  IsEmail,
+  IsEnum,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
 import { Role } from '../../user/enums/role.enum';
 
 export class CreateStaffUserDto {
@@ -41,11 +49,13 @@ export class CreateStaffUserDto {
   @ApiPropertyOptional({ description: 'Contact phone number', example: '0912345678' })
   @IsOptional()
   @IsString()
+  @MaxLength(10)
   phone?: string;
 
   @ApiPropertyOptional({ description: 'National Citizen ID (CCCD)', example: '079201000123' })
   @IsOptional()
   @IsString()
+  @MaxLength(12)
   nationalId?: string;
 
   @ApiPropertyOptional({ description: 'Gender (MALE, FEMALE)', example: 'MALE' })

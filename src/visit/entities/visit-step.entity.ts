@@ -1,3 +1,4 @@
+import { ForeignKey } from 'typeorm';
 import { Check, Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
 import { BaseEntity } from '../../database/entities/base.entity';
 import { Department } from '../../department/entities/department.entity';
@@ -15,6 +16,7 @@ import type { VisitOrder } from './visit-order.entity';
 @Check('ck_visit_steps_started_finite', `started_at IS NULL OR isfinite(started_at)`)
 @Check('ck_visit_steps_sequence_positive', `"sequenceOrder" > 0`)
 @Check('ck_visit_steps_not_self', `prerequisite_step_id IS NULL OR prerequisite_step_id <> id`)
+@ForeignKey('StaffProfile', ['startedById'], ['userId'])
 export class VisitStep extends BaseEntity {
   @Column({ name: 'service_code', type: 'varchar', length: 64, nullable: true })
   serviceCode?: string | null;
@@ -27,7 +29,7 @@ export class VisitStep extends BaseEntity {
   @Column({ name: 'started_by_id', type: 'uuid', nullable: true })
   startedById?: string | null;
 
-  @ManyToOne('User', { nullable: true, onDelete: 'NO ACTION' })
+  @ManyToOne('User', { createForeignKeyConstraints: false, nullable: true, onDelete: 'NO ACTION' })
   @JoinColumn({ name: 'started_by_id', foreignKeyConstraintName: 'fk_visit_steps_started_by' })
   startedBy?: User;
 

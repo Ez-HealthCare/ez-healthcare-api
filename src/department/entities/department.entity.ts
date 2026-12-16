@@ -6,7 +6,7 @@ import { RoomType } from '../enums/room-type.enum';
 @Entity('departments')
 @Check('ck_departments_code_present', `length(btrim("code")) > 0 AND "code" = btrim("code")`)
 @Check('ck_departments_name_present', `length(btrim("name")) > 0`)
-@Check('ck_departments_floor_range', `"floor" BETWEEN 0 AND 20`)
+@Check('ck_departments_floor_range', `"floor" BETWEEN 0 AND 5`)
 @Check('ck_departments_service_positive', `"avgServiceTimeMin" > 0`)
 @Check('ck_departments_quota_positive', `"maxQuotaPerSlot" > 0`)
 @Check('department_archive_inactive', `"archived_at" IS NULL OR "isActive" = false`)

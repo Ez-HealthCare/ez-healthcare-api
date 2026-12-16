@@ -26,13 +26,13 @@ it.each([
   ['1', '01'],
   [' 9 ', '09'],
   ['01', '01'],
-  ['99', '99'],
+  ['10', '10'],
 ])('normalizes desk %s to %s', async (input, expected) => {
   const dto = plainToInstance(CreateReceptionShiftDto, { ...base, deskCode: input });
   expect(await validate(dto)).toEqual([]);
   expect(dto.deskCode).toBe(expected);
 });
-it.each(['00', '0', '100', 'A1', '-1', '', 1, null])(
+it.each(['00', '0', '11', '99', '100', 'A1', '-1', '', 1, null])(
   'rejects invalid desk %s',
   async (deskCode) => {
     expect(

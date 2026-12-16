@@ -1,3 +1,4 @@
+import { ForeignKey } from 'typeorm';
 import { Check, Column, Entity, JoinColumn, ManyToOne, OneToMany, OneToOne } from 'typeorm';
 import { BaseEntity } from '../../database/entities/base.entity';
 import { User } from '../../database/entities/user.entity';
@@ -12,6 +13,7 @@ import type { PrescriptionItem } from './prescription-item.entity';
   `"digitalSignature" IS NULL OR length(btrim("digitalSignature")) > 0`,
 )
 @Check('ck_prescriptions_revisit_finite', `"revisitDate" IS NULL OR isfinite("revisitDate")`)
+@ForeignKey('StaffProfile', ['doctorId'], ['userId'])
 export class Prescription extends BaseEntity {
   @Column({ name: 'visit_id', type: 'uuid' })
   visitId: string;
@@ -23,7 +25,11 @@ export class Prescription extends BaseEntity {
   @Column({ name: 'doctor_id', type: 'uuid' })
   doctorId: string;
 
-  @ManyToOne(() => User, { nullable: false, onDelete: 'NO ACTION' })
+  @ManyToOne(() => User, {
+    createForeignKeyConstraints: false,
+    nullable: false,
+    onDelete: 'NO ACTION',
+  })
   @JoinColumn({ name: 'doctor_id', foreignKeyConstraintName: 'FK_2d6a1941bd705056030c2b9e07d' })
   doctor: User;
 

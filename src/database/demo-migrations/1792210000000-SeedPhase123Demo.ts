@@ -52,8 +52,8 @@ export class SeedPhase123Demo1792210000000 implements MigrationInterface {
       const id = randomUUID();
       ids.push(id);
       await runner.query(
-        `INSERT INTO users (id,email,password,name,role,"dateOfBirth",gender,"isPregnant",allergies,"nationalId",phone)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        `INSERT INTO users (id,email,password,name,role,"dateOfBirth",gender,"nationalId",phone)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
         [
           id,
           `phase123.${key}@example.test`,
@@ -62,12 +62,17 @@ export class SeedPhase123Demo1792210000000 implements MigrationInterface {
           role,
           birth,
           gender,
-          pregnant,
-          key === 'new' ? null : [],
           key === 'new' || role !== 'PATIENT' ? null : `00012300000${ids.length}`,
           key === 'new' ? null : '0000000000',
         ],
       );
+      if (role === 'PATIENT') {
+        await runner.query('UPDATE patients SET "isPregnant"=$1, allergies=$2 WHERE user_id=$3', [
+          pregnant,
+          key === 'new' ? null : [],
+          id,
+        ]);
+      }
     }
     // Offline local setup: counter before tickets, matching issuance lock order.
     await runner.query('LOCK TABLE queue_counters IN SHARE ROW EXCLUSIVE MODE');

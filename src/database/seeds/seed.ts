@@ -5,6 +5,7 @@ import {
   QUEUE_PRIORITY_CONFIG_KEY,
   QUEUE_PRIORITY_DEFAULTS,
 } from '../../common/constants/clinical.constants';
+import { PatientProfile } from '../entities/profile.entity';
 import dataSource from '../data-source';
 import { User } from '../entities/user.entity';
 import { Department } from '../../department/entities/department.entity';
@@ -462,6 +463,15 @@ async function runSeed() {
       if (item.allergies) user.allergies = item.allergies;
       await userRepo.save(user);
       console.log(`ℹ️ Updated User [${item.role}]: ${item.email}`);
+    }
+    if (user.role === Role.PATIENT && (item.insuranceCardNumber || item.allergies)) {
+      await dataSource.getRepository(PatientProfile).update(
+        { userId: user.id },
+        {
+          insuranceCardNumber: item.insuranceCardNumber,
+          allergies: item.allergies,
+        },
+      );
     }
   }
 

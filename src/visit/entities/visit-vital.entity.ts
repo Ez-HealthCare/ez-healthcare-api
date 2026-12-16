@@ -1,3 +1,4 @@
+import { ForeignKey } from 'typeorm';
 import { Check, Column, Entity, JoinColumn, ManyToOne, OneToOne } from 'typeorm';
 import { BaseEntity } from '../../database/entities/base.entity';
 import { User } from '../../database/entities/user.entity';
@@ -12,6 +13,7 @@ import type { Visit } from './visit.entity';
 @Check('ck_visit_vitals_respiratory_rate', `"respiratoryRate" BETWEEN 8 AND 60`)
 @Check('ck_visit_vitals_weight', `weight_kg IS NULL OR weight_kg BETWEEN 0.5 AND 500`)
 @Check('ck_visit_vitals_height', `height_cm IS NULL OR height_cm BETWEEN 20 AND 280`)
+@ForeignKey('StaffProfile', ['nurseId'], ['userId'])
 export class VisitVital extends BaseEntity {
   @Column({ name: 'visit_id', type: 'uuid' })
   visitId: string;
@@ -23,7 +25,11 @@ export class VisitVital extends BaseEntity {
   @Column({ name: 'nurse_id', type: 'uuid' })
   nurseId: string;
 
-  @ManyToOne(() => User, { nullable: false, onDelete: 'NO ACTION' })
+  @ManyToOne(() => User, {
+    createForeignKeyConstraints: false,
+    nullable: false,
+    onDelete: 'NO ACTION',
+  })
   @JoinColumn({ name: 'nurse_id', foreignKeyConstraintName: 'FK_820c4173678b982d099a6a90057' })
   nurse: User;
 

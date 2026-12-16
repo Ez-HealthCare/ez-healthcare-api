@@ -426,9 +426,11 @@ describe('Phase C PostgreSQL integration', () => {
 
   it('converts an online request into the live queue, then preserves the handed-off visit in daily records', async () => {
     const { patient } = await createPatient('records-online');
-    await db
-      .getRepository(User)
-      .update(patient.id, { nationalId: '070000009876', insuranceCardNumber: 'TEST-BHYT-9876' });
+    await db.getRepository(User).update(patient.id, { nationalId: '070000009876' });
+    await db.query('UPDATE patients SET "insuranceCardNumber"=$1 WHERE user_id=$2', [
+      'TEST-BHYT-9876',
+      patient.id,
+    ]);
     const pending = await db.getRepository(ReceptionRequest).save(
       db.getRepository(ReceptionRequest).create({
         patientId: patient.id,

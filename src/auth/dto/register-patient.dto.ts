@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsEmail, IsNotEmpty, IsOptional, IsString, MinLength } from 'class-validator';
+import { IsEmail, IsNotEmpty, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { Transform } from 'class-transformer';
 
 export class RegisterPatientDto {
@@ -24,5 +24,6 @@ export class RegisterPatientDto {
   @ApiProperty({ example: '0912345678', description: 'Phone number', required: false })
   @IsOptional()
   @IsString()
+  @MaxLength(10)
   phone?: string;
 }

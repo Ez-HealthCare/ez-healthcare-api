@@ -32,7 +32,7 @@ export class UpdateDepartmentDto {
   @ValidateIf((_object, value) => value !== undefined)
   @IsInt()
   @Min(0)
-  @Max(20)
+  @Max(5)
   floor?: number;
 
   @ApiPropertyOptional({

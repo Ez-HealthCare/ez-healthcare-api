@@ -16,6 +16,7 @@ export class UpdateStaffUserDto {
   @ApiPropertyOptional({ description: 'Contact phone number', example: '0912345678' })
   @IsOptional()
   @IsString()
+  @MaxLength(10)
   phone?: string;
 
   @ApiPropertyOptional({
@@ -51,6 +52,7 @@ export class UpdateStaffUserDto {
   @ApiPropertyOptional({ description: 'National Citizen ID (CCCD)', example: '079201000123' })
   @IsOptional()
   @IsString()
+  @MaxLength(12)
   nationalId?: string;
 
   @ApiPropertyOptional({ description: 'Gender (MALE, FEMALE)', example: 'MALE' })

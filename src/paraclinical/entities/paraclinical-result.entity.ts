@@ -1,3 +1,4 @@
+import { ForeignKey } from 'typeorm';
 import { Check, Column, Entity, JoinColumn, ManyToOne, OneToOne } from 'typeorm';
 import { BaseEntity } from '../../database/entities/base.entity';
 import { User } from '../../database/entities/user.entity';
@@ -17,6 +18,7 @@ import { VisitStep } from '../../visit/entities/visit-step.entity';
   'ck_paraclinical_approved_content',
   `"approvedAt" IS NULL OR length(btrim(COALESCE(findings, ''))) > 0 OR length(btrim(COALESCE("resultSummary", ''))) > 0 OR COALESCE("quantitativeValues" <> '{}'::jsonb, false)`,
 )
+@ForeignKey('StaffProfile', ['technicianId'], ['userId'])
 export class ParaclinicalResult extends BaseEntity {
   @Column({ name: 'step_id', type: 'uuid' })
   stepId: string;
@@ -28,7 +30,11 @@ export class ParaclinicalResult extends BaseEntity {
   @Column({ name: 'technician_id', type: 'uuid' })
   technicianId: string;
 
-  @ManyToOne(() => User, { nullable: false, onDelete: 'NO ACTION' })
+  @ManyToOne(() => User, {
+    createForeignKeyConstraints: false,
+    nullable: false,
+    onDelete: 'NO ACTION',
+  })
   @JoinColumn({ name: 'technician_id', foreignKeyConstraintName: 'FK_7f7c0ccea4ebe26e867e4db50a8' })
   technician: User;
 

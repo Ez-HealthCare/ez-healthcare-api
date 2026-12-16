@@ -1,3 +1,5 @@
+import { RemoveUnverifiedOrigin1792520000000 } from '../dist/database/migrations/1792520000000-RemoveUnverifiedOrigin.js';
+import { SplitProfiles1792530000000 } from '../dist/database/migrations/1792530000000-SplitProfiles.js';
 // Run only against a disposable PostgreSQL database named role_qa.
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
@@ -14,7 +16,10 @@ import { ProtectAccountRoles1792220000000 } from '../dist/database/migrations/17
 assert.equal(process.env.DB_DATABASE, 'role_qa', 'Only a disposable role_qa database is allowed');
 assert.ok(process.env.DB_PORT, 'Specify the ephemeral QA PostgreSQL port');
 const migrations = (await readdir(new URL('../dist/database/migrations/', import.meta.url)))
-  .filter((f) => f.endsWith('.js') && !f.includes('ProtectAccountRoles'))
+  .filter(
+    (f) =>
+      f.endsWith('.js') && !/(ProtectAccountRoles|RemoveUnverifiedOrigin|SplitProfiles)/.test(f),
+  )
   .map((f) =>
     new URL('../dist/database/migrations/' + f, import.meta.url).pathname.replace(
       /^\/([A-Z]:)/,
@@ -99,35 +104,49 @@ try {
       actor,
     );
   const reject = async (run, pattern) => assert.rejects(run, pattern);
+  const origin = async (id) =>
+    (await ds.query('SELECT account_origin FROM users WHERE id=$1', [id]))[0].account_origin;
   await check(
     'migration classifies patient, seed staff, audited staff; leaves unknown unverified',
     async () => {
-      assert.equal(
-        (await users.findOneByOrFail({ id: legacyPatient.id })).accountOrigin,
-        'PATIENT',
-      );
-      assert.equal((await users.findOneByOrFail({ id: admin.id })).accountOrigin, 'STAFF');
-      assert.equal((await users.findOneByOrFail({ id: known.id })).accountOrigin, 'STAFF');
-      assert.equal((await users.findOneByOrFail({ id: unknown.id })).accountOrigin, 'UNVERIFIED');
+      assert.equal(await origin(legacyPatient.id), 'PATIENT');
+      assert.equal(await origin(admin.id), 'STAFF');
+      assert.equal(await origin(known.id), 'STAFF');
+      assert.equal(await origin(unknown.id), 'UNVERIFIED');
     },
   );
   await check('verified legacy Patient is restored with audit', async () => {
-    const restored = await users.findOneByOrFail({ id: 'd0c069f3-8264-4c38-a9d9-fdee54b4c8ce' });
+    const [restored] = await ds.query('SELECT id,role FROM users WHERE id=$1', [
+      'd0c069f3-8264-4c38-a9d9-fdee54b4c8ce',
+    ]);
     assert.equal(restored.role, 'PATIENT');
-    assert.equal(restored.accountOrigin, 'PATIENT');
+    assert.equal(await origin(restored.id), 'PATIENT');
     assert.ok(
       await ds
         .getRepository(AuditLog)
         .findOneBy({ targetEntityId: restored.id, action: 'RESTORE_PATIENT_ROLE' }),
     );
   });
+  await reject(
+    () =>
+      ds.transaction((manager) =>
+        new RemoveUnverifiedOrigin1792520000000().up(manager.queryRunner),
+      ),
+    /Unresolved/,
+  );
+  await ds.query('DELETE FROM users WHERE id=$1', [unknown.id]);
+  await ds.transaction(async (manager) => {
+    await new RemoveUnverifiedOrigin1792520000000().up(manager.queryRunner);
+    await new SplitProfiles1792530000000().up(manager.queryRunner);
+  });
   const nurse = await user('NURSE');
-  await check('new staff origin is persisted and immutable', async () => {
-    assert.equal(nurse.accountOrigin, 'STAFF');
+  await check('staff membership is exclusive and immutable', async () => {
+    assert.equal((await ds.query('SELECT FROM staff WHERE user_id=$1', [nurse.id])).length, 1);
     await reject(
-      () => ds.query(`UPDATE users SET account_origin='PATIENT' WHERE id=$1`, [nurse.id]),
-      /cố định/,
+      () => ds.query('INSERT INTO patients(user_id) VALUES ($1)', [nurse.id]),
+      /mismatch/,
     );
+    await reject(() => ds.query('DELETE FROM staff WHERE user_id=$1', [nurse.id]), /remove active/);
   });
   await check('Patient cannot become staff or Admin through service or direct SQL', async () => {
     const patient = await users.findOneByOrFail({ id: legacyPatient.id });
@@ -135,15 +154,15 @@ try {
     await reject(() => change(patient, 'ADMIN', { confirmAdminGrant: true }), /bệnh nhân/);
     await reject(
       () => ds.query(`UPDATE users SET role='ADMIN' WHERE id=$1`, [patient.id]),
-      /Patient/,
+      /bệnh nhân/,
     );
     assert.equal((await users.findOneByOrFail({ id: patient.id })).role, 'PATIENT');
   });
-  await check('staff cannot become Patient; unknown origin cannot change role', async () => {
+  await check('staff cannot become Patient', async () => {
     await reject(() => change(nurse, 'PATIENT'), /Không hỗ trợ/);
     await reject(
-      async () => change(await users.findOneByOrFail({ id: unknown.id }), 'DOCTOR'),
-      /nguồn gốc/,
+      () => ds.query("UPDATE users SET role='PATIENT' WHERE id=$1", [nurse.id]),
+      /bệnh nhân/,
     );
   });
   await check(

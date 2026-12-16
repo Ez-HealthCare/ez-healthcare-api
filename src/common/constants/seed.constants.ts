@@ -10,56 +10,56 @@ export const SEED_USERS = [
     passwordRaw: 'Admin@123456',
     name: 'Chief Administrator',
     role: Role.ADMIN,
-    phone: '+1-555-0100',
+    phone: '+15550100',
   },
   {
     email: 'dr.smith@ezhealthcare.com',
     passwordRaw: 'Doctor@123456',
     name: 'Dr. John Smith, MD',
     role: Role.DOCTOR,
-    phone: '+1-555-0101',
+    phone: '+15550101',
   },
   {
     email: 'dr.sarah@ezhealthcare.com',
     passwordRaw: 'Doctor@123456',
     name: 'Dr. Sarah Jenkins, FACS',
     role: Role.DOCTOR,
-    phone: '+1-555-0102',
+    phone: '+15550102',
   },
   {
     email: 'nurse.emily@ezhealthcare.com',
     passwordRaw: 'Nurse@123456',
     name: 'Emily Davis, BSN, RN',
     role: Role.NURSE,
-    phone: '+1-555-0103',
+    phone: '+15550103',
   },
   {
     email: 'reception.clara@ezhealthcare.com',
     passwordRaw: 'Reception@123456',
     name: 'Clara Oswald',
     role: Role.RECEPTIONIST,
-    phone: '+1-555-0104',
+    phone: '+15550104',
   },
   {
     email: 'reception.linh@ezhealthcare.com',
     passwordRaw: 'Reception@123456',
     name: 'Nguyễn Thu Linh',
     role: Role.RECEPTIONIST,
-    phone: '+1-555-0120',
+    phone: '+15550120',
   },
   {
     email: 'lab.tech@ezhealthcare.com',
     passwordRaw: 'Lab@123456',
     name: 'Alex Turner, MLS',
     role: Role.LAB_TECHNICIAN,
-    phone: '+1-555-0105',
+    phone: '+15550105',
   },
   {
     email: 'er.staff@ezhealthcare.com',
     passwordRaw: 'Emergency@123456',
     name: 'Marcus Vance, EMT-P',
     role: Role.EMERGENCY_STAFF,
-    phone: '+1-555-0106',
+    phone: '+15550106',
   },
   {
     email: 'mrhaibigtwo@gmail.com',
@@ -93,7 +93,7 @@ export const SEED_USERS = [
     gender: 'MALE',
     dateOfBirth: new Date('1988-06-12'),
     allergies: ['Penicillin'],
-    phone: '+1-555-0199',
+    phone: '+15550199',
   },
   {
     email: 'patient.elizabeth@example.com',
@@ -105,7 +105,7 @@ export const SEED_USERS = [
     gender: 'FEMALE',
     dateOfBirth: new Date('1944-02-18'), // 82 years old -> Priority
     allergies: ['Aspirin', 'Sulfa'],
-    phone: '+1-555-0198',
+    phone: '+15550198',
   },
   {
     email: 'patient.michael@example.com',
@@ -116,7 +116,7 @@ export const SEED_USERS = [
     insuranceCardNumber: 'HC4791111111111',
     gender: 'MALE',
     dateOfBirth: new Date('1979-09-21'),
-    phone: '+1-555-0197',
+    phone: '+15550197',
   },
   {
     email: 'patient.linda@example.com',
@@ -127,7 +127,7 @@ export const SEED_USERS = [
     insuranceCardNumber: 'LN4792222222222',
     gender: 'FEMALE',
     dateOfBirth: new Date('1991-04-10'),
-    phone: '+1-555-0196',
+    phone: '+15550196',
   },
   {
     email: 'patient.aaron@example.com',
@@ -138,7 +138,7 @@ export const SEED_USERS = [
     insuranceCardNumber: 'AT4793333333333',
     gender: 'MALE',
     dateOfBirth: new Date('1985-12-02'),
-    phone: '+1-555-0195',
+    phone: '+15550195',
   },
   {
     email: 'patient.sophia@example.com',
@@ -149,7 +149,7 @@ export const SEED_USERS = [
     insuranceCardNumber: 'SL4794444444444',
     gender: 'FEMALE',
     dateOfBirth: new Date('1995-01-17'),
-    phone: '+1-555-0194',
+    phone: '+15550194',
   },
   {
     email: 'patient.james@example.com',
@@ -160,7 +160,7 @@ export const SEED_USERS = [
     insuranceCardNumber: 'JP4795555555555',
     gender: 'MALE',
     dateOfBirth: new Date('1973-03-08'),
-    phone: '+1-555-0193',
+    phone: '+15550193',
   },
   {
     email: 'patient.amelia@example.com',
@@ -171,7 +171,7 @@ export const SEED_USERS = [
     insuranceCardNumber: 'AV4796666666666',
     gender: 'FEMALE',
     dateOfBirth: new Date('1989-07-29'),
-    phone: '+1-555-0192',
+    phone: '+15550192',
   },
   {
     email: 'patient.robert@example.com',
@@ -182,7 +182,7 @@ export const SEED_USERS = [
     insuranceCardNumber: 'RD4797777777777',
     gender: 'MALE',
     dateOfBirth: new Date('1968-11-05'),
-    phone: '+1-555-0191',
+    phone: '+15550191',
   },
   {
     email: 'patient.appointment.anna@example.com',
@@ -193,7 +193,7 @@ export const SEED_USERS = [
     insuranceCardNumber: 'AN4798888888810',
     gender: 'FEMALE',
     dateOfBirth: new Date('1992-04-15'),
-    phone: '+1-555-0181',
+    phone: '+15550181',
   },
   {
     email: 'patient.appointment.bao@example.com',
@@ -204,7 +204,7 @@ export const SEED_USERS = [
     insuranceCardNumber: 'BT4798888888820',
     gender: 'MALE',
     dateOfBirth: new Date('1986-11-03'),
-    phone: '+1-555-0182',
+    phone: '+15550182',
   },
   {
     email: 'patient.appointment.chau@example.com',
@@ -215,7 +215,7 @@ export const SEED_USERS = [
     insuranceCardNumber: 'CP4798888888830',
     gender: 'FEMALE',
     dateOfBirth: new Date('1997-08-21'),
-    phone: '+1-555-0183',
+    phone: '+15550183',
   },
   {
     email: 'patient.walkin.dung@example.com',
@@ -226,7 +226,7 @@ export const SEED_USERS = [
     insuranceCardNumber: 'DL4798888888840',
     gender: 'MALE',
     dateOfBirth: new Date('1990-02-09'),
-    phone: '+1-555-0184',
+    phone: '+15550184',
   },
 ];
 
