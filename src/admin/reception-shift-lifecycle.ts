@@ -27,6 +27,10 @@ export async function createReceptionDeskShift(
         throw new NotFoundException(
           'Lễ tân không tồn tại, đã bị khóa hoặc không có vai trò phù hợp.',
         );
+      if (staff.mustChangePassword)
+        throw new ConflictException(
+          'Nhân viên chưa đổi mật khẩu kích hoạt tài khoản, chưa thể xếp lịch trực.',
+        );
       const shifts = manager.getRepository(ReceptionDeskShift);
       const deskCode = normalizeReceptionDeskCode(dto.deskCode) as string;
       const [point] = await manager.query(

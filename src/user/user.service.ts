@@ -1,3 +1,4 @@
+import { PatientProfile } from '../database/entities/profile.entity';
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -73,12 +74,37 @@ export class UserService {
     user.name = dto.name.trim();
     user.dateOfBirth = new Date(dto.dateOfBirth);
     user.gender = dto.gender.trim();
-    user.isPregnant = user.gender === 'FEMALE' && (dto.isPregnant ?? user.isPregnant ?? false);
     user.phone = dto.phone.trim();
     user.nationalId = nationalId;
     user.allergies = dto.allergies.map((allergy) => allergy.trim()).filter(Boolean);
     user.insuranceCardNumber = dto.insuranceCardNumber?.trim() || undefined;
-    const saved = await this.userRepository.save(user);
+    const saved = await this.userRepository.manager.transaction(async (manager) => {
+      const users = manager.getRepository(User);
+      const current = await users.findOneOrFail({
+        where: { id, role: Role.PATIENT },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (current.gender !== user.gender && user.gender !== 'FEMALE') {
+        await manager.update(PatientProfile, { userId: id }, { isPregnant: false });
+      }
+      await users.update(id, {
+        name: user.name,
+        dateOfBirth: user.dateOfBirth,
+        gender: user.gender,
+        phone: user.phone,
+        nationalId,
+      });
+      await manager.update(
+        PatientProfile,
+        { userId: id },
+        {
+          allergies: user.allergies,
+          insuranceCardNumber: user.insuranceCardNumber ?? null,
+          isPregnant: user.gender === 'FEMALE' ? (dto.isPregnant ?? current.isPregnant) : false,
+        },
+      );
+      return users.findOneByOrFail({ id });
+    });
     await this.audit.log({
       action: 'UPDATE_PATIENT_PROFILE',
       actorId: id,

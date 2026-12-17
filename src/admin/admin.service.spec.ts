@@ -38,6 +38,7 @@ describe('AdminService', () => {
         code: 'P.102',
         name: 'Internal Medicine',
         roomType: RoomType.CONSULTATION,
+        specialtyId: 'cardio',
         floor: 1,
         avgServiceTimeMin: 15,
       },
@@ -234,12 +235,14 @@ describe('AdminService', () => {
     }).compile();
 
     service = module.get<AdminService>(AdminService);
+    mockDepartmentRepo.manager = { existsBy: async () => true };
     mockConfigRepo.manager = {
       transaction: async (run: any) => run({ getRepository: () => mockConfigRepo }),
     };
     mockScheduleRepo.manager = {
       transaction: async (run: (manager: unknown) => Promise<unknown>) =>
         run({
+          existsBy: async () => true,
           query: jest.fn<any>().mockResolvedValue([{ count: 0, already_admitted: false }]),
           getRepository: (entity: unknown) =>
             entity === DoctorSchedule
@@ -252,6 +255,7 @@ describe('AdminService', () => {
     mockReceptionShiftRepo.manager = {
       transaction: async (run: (manager: unknown) => Promise<unknown>) =>
         run({
+          existsBy: async () => true,
           query: jest.fn<any>().mockResolvedValue([{ count: 0 }]),
           getRepository: (entity: unknown) =>
             entity === ReceptionDeskShift ? mockReceptionShiftRepo : mockUserRepo,
@@ -260,6 +264,7 @@ describe('AdminService', () => {
     mockUserRepo.manager = {
       transaction: async (run: (manager: unknown) => Promise<unknown>) =>
         run({
+          existsBy: async () => true,
           query: jest.fn<any>().mockResolvedValue([{}]),
           getRepository: (entity: unknown) => (entity === User ? mockUserRepo : mockSessionRepo),
         }),
@@ -290,7 +295,9 @@ describe('AdminService', () => {
       expect(builder.andWhere).toHaveBeenCalledWith(expect.stringContaining('user.email ILIKE'), {
         term: '%Ví dụ%',
       });
-      expect(builder.andWhere).toHaveBeenCalledWith('user.role = :role', { role: Role.NURSE });
+      expect(builder.andWhere).toHaveBeenCalledWith(expect.stringContaining('ar.role = :role'), {
+        role: Role.NURSE,
+      });
       expect(builder.andWhere).toHaveBeenCalledWith('user.isActive = :isActive', {
         isActive: false,
       });
@@ -323,6 +330,7 @@ describe('AdminService', () => {
           password: 'Password@123',
           name: 'Dr. New',
           role: Role.DOCTOR,
+          specialtyId: 'cardio',
         },
         adminActor,
       );
@@ -592,10 +600,15 @@ describe('AdminService', () => {
           id: 'room',
           isActive: true,
           roomType: RoomType.CONSULTATION,
+          specialtyId: 'cardio',
           maxQuotaPerSlot: 23,
           avgServiceTimeMin: 17,
         });
-        mockUserRepo.findOne.mockResolvedValue({ id: 'doctor', role: Role.DOCTOR });
+        mockUserRepo.findOne.mockResolvedValue({
+          id: 'doctor',
+          specialtyId: 'cardio',
+          role: Role.DOCTOR,
+        });
         mockScheduleRepo.findOne.mockResolvedValue(null);
         await service.createSchedule({
           doctorId: 'doctor',
@@ -615,6 +628,7 @@ describe('AdminService', () => {
         code: ' P.555 ',
         name: ' General Internal Medicine Clinic ',
         roomType: RoomType.CONSULTATION,
+        specialtyId: 'cardio',
       });
       expect(mockDepartmentRepo.findOne).toHaveBeenCalledWith({ where: { code: 'P.555' } });
       expect(mockDepartmentRepo.create).toHaveBeenCalledWith(
@@ -626,10 +640,16 @@ describe('AdminService', () => {
         id: 'room',
         isActive: true,
         roomType: RoomType.CONSULTATION,
+        specialtyId: 'cardio',
         maxQuotaPerSlot: 23,
         avgServiceTimeMin: 17,
       });
-      mockUserRepo.findOne.mockResolvedValue({ id: 'doctor', role: Role.DOCTOR, isActive: true });
+      mockUserRepo.findOne.mockResolvedValue({
+        id: 'doctor',
+        specialtyId: 'cardio',
+        role: Role.DOCTOR,
+        isActive: true,
+      });
       mockScheduleRepo.findOne.mockResolvedValue(null);
       await service.createSchedule({
         doctorId: 'doctor',

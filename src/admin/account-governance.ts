@@ -4,6 +4,8 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
+import { validateSpecialty } from './specialty';
+import { StaffProfile } from '../database/entities/profile.entity';
 import { IsNull, Repository } from 'typeorm';
 import { User } from '../database/entities/user.entity';
 import { AuthSession } from '../auth/entities/auth-session.entity';
@@ -31,6 +33,7 @@ export async function updateManagedAccount(
     const user = await users.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
     if (!user) throw new NotFoundException('Không tìm thấy tài khoản.');
     const previousRole = user.role;
+    const previousSpecialty = user.specialtyId;
     const previousActive = user.isActive;
     const roleChanged = dto.role !== undefined && dto.role !== previousRole;
     const disabling = dto.isActive === false && previousActive;
@@ -47,12 +50,8 @@ export async function updateManagedAccount(
     }
 
     if (roleChanged) {
-      if (previousRole === Role.PATIENT || user.accountOrigin === 'PATIENT')
+      if (previousRole === Role.PATIENT)
         throw new BadRequestException('Tài khoản bệnh nhân phải giữ cố định vai trò Patient.');
-      if (user.accountOrigin !== 'STAFF')
-        throw new ConflictException(
-          'Chưa xác minh nguồn gốc tài khoản cũ. Cần đối soát trước khi đổi vai trò.',
-        );
       if (!STAFF_ROLES.includes(dto.role!) || !STAFF_ROLES.includes(previousRole))
         throw new BadRequestException('Không hỗ trợ chuyển đổi vai trò này.');
       if (dto.expectedRole !== previousRole)
@@ -71,8 +70,9 @@ export async function updateManagedAccount(
         throw new BadRequestException('Cần kích hoạt tài khoản trước khi cấp quyền Admin.');
     }
 
+    const specialtyChanged = dto.specialtyId !== undefined && dto.specialtyId !== previousSpecialty;
     // Deactivation must not become a bypass for handing over active clinical work.
-    if ((roleChanged || disabling) && previousRole !== Role.PATIENT) {
+    if ((roleChanged || disabling || specialtyChanged) && previousRole !== Role.PATIENT) {
       const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }).format(
         new Date(),
       );
@@ -135,7 +135,24 @@ export async function updateManagedAccount(
         );
       user.gender = dto.gender;
     }
-    if (dto.role !== undefined) user.role = dto.role;
+    if (roleChanged || specialtyChanged) {
+      const role = dto.role ?? previousRole;
+      if (role === Role.PATIENT)
+        throw new BadRequestException('Bệnh nhân không có chuyên khoa nhân viên.');
+      const specialtyId = await validateSpecialty(
+        manager,
+        role === Role.DOCTOR,
+        dto.specialtyId ?? (role === Role.DOCTOR ? previousSpecialty : null),
+      );
+      await manager.update(StaffProfile, { userId: id }, { role, specialtyId });
+      user.role = role;
+      user.specialtyId = specialtyId;
+    }
+    if (dto.isActive && !previousActive && user.role === Role.DOCTOR) {
+      if (!user.specialtyId)
+        throw new BadRequestException('Vui lòng gán chuyên khoa trước khi mở khóa bác sĩ.');
+      await validateSpecialty(manager, true, user.specialtyId);
+    }
     if (dto.isActive !== undefined) user.isActive = dto.isActive;
     const saved = await users.save(user);
     if (roleChanged || disabling)
@@ -154,8 +171,8 @@ export async function updateManagedAccount(
         targetEntityType: 'User',
         targetEntityId: id,
         metadata: {
-          before: { role: previousRole, isActive: previousActive },
-          after: { role: saved.role, isActive: saved.isActive },
+          before: { specialtyId: previousSpecialty, role: previousRole, isActive: previousActive },
+          after: { specialtyId: saved.specialtyId, role: saved.role, isActive: saved.isActive },
           reason: roleChanged ? dto.roleChangeReason!.trim() : undefined,
           handoverConfirmed: roleChanged ? true : undefined,
           adminGrantConfirmed: roleChanged && dto.role === Role.ADMIN,

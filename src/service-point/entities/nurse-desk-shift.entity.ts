@@ -1,3 +1,4 @@
+import { ForeignKey } from 'typeorm';
 import { Check, Column, Entity, Index, JoinColumn, ManyToOne } from 'typeorm';
 import { BaseEntity } from '../../database/entities/base.entity';
 import { User } from '../../database/entities/user.entity';
@@ -7,13 +8,14 @@ import { ServicePoint } from './service-point.entity';
 @Index('uq_nurse_staff_shift', ['nurseId', 'shiftDate', 'shiftType'], { unique: true })
 @Check('ck_nurse_shift_type', `shift_type IN ('MORNING','AFTERNOON')`)
 @Check('ck_nurse_shift_order', `shift_ends_at > shift_starts_at`)
+@ForeignKey('StaffProfile', ['nurseId'], ['userId'])
 export class NurseDeskShift extends BaseEntity {
   @Column({ name: 'point_id', type: 'uuid' }) pointId: string;
   @ManyToOne(() => ServicePoint, { onDelete: 'NO ACTION' })
   @JoinColumn({ name: 'point_id', foreignKeyConstraintName: 'nurse_desk_shifts_point_id_fkey' })
   point: ServicePoint;
   @Column({ name: 'nurse_id', type: 'uuid' }) nurseId: string;
-  @ManyToOne(() => User, { onDelete: 'NO ACTION' })
+  @ManyToOne(() => User, { createForeignKeyConstraints: false, onDelete: 'NO ACTION' })
   @JoinColumn({ name: 'nurse_id', foreignKeyConstraintName: 'nurse_desk_shifts_nurse_id_fkey' })
   nurse: User;
   @Column({ name: 'shift_date', type: 'date' }) shiftDate: string;

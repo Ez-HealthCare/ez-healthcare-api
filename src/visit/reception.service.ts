@@ -1,3 +1,4 @@
+import { PatientProfile } from '../database/entities/profile.entity';
 import {
   activeTriageShifts,
   claimTriagePoint,
@@ -791,7 +792,7 @@ export class ReceptionService {
     if (input.search?.trim()) {
       // Search both current and superseded numbers so a reissued ticket remains traceable.
       query.andWhere(
-        "(patient.name ILIKE :search ESCAPE '!' OR patient.nationalId ILIKE :search ESCAPE '!' OR patient.insuranceCardNumber ILIKE :search ESCAPE '!' OR CAST(patient.id AS text) ILIKE :search ESCAPE '!' OR CAST(visit.id AS text) ILIKE :search ESCAPE '!' OR EXISTS (SELECT 1 FROM queue_tickets search_ticket WHERE search_ticket.visit_id = visit.id AND search_ticket.display_number ILIKE :search ESCAPE '!'))",
+        "(patient.name ILIKE :search ESCAPE '!' OR patient.nationalId ILIKE :search ESCAPE '!' OR EXISTS (SELECT 1 FROM patients pp WHERE pp.user_id=patient.id AND pp.\"insuranceCardNumber\" ILIKE :search ESCAPE '!') OR CAST(patient.id AS text) ILIKE :search ESCAPE '!' OR CAST(visit.id AS text) ILIKE :search ESCAPE '!' OR EXISTS (SELECT 1 FROM queue_tickets search_ticket WHERE search_ticket.visit_id = visit.id AND search_ticket.display_number ILIKE :search ESCAPE '!'))",
         {
           search: '%' + input.search.trim().replace(/[!%_]/g, (character) => '!' + character) + '%',
         },
@@ -1291,8 +1292,14 @@ export class ReceptionService {
       visit.status = targetStatus;
       visit.receptionistId = actor.id;
       visit.isVerified = dto.nationalIdVerified;
-      if (dto.insuranceCardNumber) patient.insuranceCardNumber = dto.insuranceCardNumber;
-      await manager.getRepository(User).save(patient);
+      if (dto.insuranceCardNumber) {
+        patient.insuranceCardNumber = dto.insuranceCardNumber;
+        await manager.update(
+          PatientProfile,
+          { userId: patient.id },
+          { insuranceCardNumber: dto.insuranceCardNumber },
+        );
+      }
       if (dto.nationalIdVerified) {
         assertTransition(visit.status, VisitStatus.TRIAGE_PENDING);
         visit.status = VisitStatus.TRIAGE_PENDING;
@@ -1696,7 +1703,16 @@ export class ReceptionService {
       } else if (visit.status === VisitStatus.RECEPTION_VERIFIED) {
         visit.status = VisitStatus.TRIAGE_PENDING;
       }
-      await manager.getRepository(User).save(patient);
+      if (dto.allergies !== undefined || dto.isPregnant !== undefined) {
+        await manager.update(
+          PatientProfile,
+          { userId: patient.id },
+          {
+            ...(dto.allergies !== undefined ? { allergies: patient.allergies } : {}),
+            ...(dto.isPregnant !== undefined ? { isPregnant: dto.isPregnant } : {}),
+          },
+        );
+      }
       await vitalRepo.save(vital);
       visit.vital = vital;
       await manager.getRepository(Visit).save(visit);

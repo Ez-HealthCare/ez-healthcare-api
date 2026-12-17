@@ -56,28 +56,36 @@ const Reception = get('visit/reception.service.js', 'ReceptionService');
 const Policy = get('service-point/triage-point-policy.js', 'claimTriagePoint');
 const Owner = get('service-point/triage-point-policy.js', 'assertTriageOwner');
 const Active = get('service-point/triage-point-policy.js', 'activeTriageShifts');
-const Migration = get(
-  'database/migrations/1792440000000-ServicePointsAndNurseShifts.js',
-  'ServicePointsAndNurseShifts1792440000000',
-);
+const insertAccount = get('database/insert-account.js', 'insertAccount');
 const Lifecycle = get(
   'database/migrations/1792450000000-ServicePointLifecycle.js',
   'ServicePointLifecycle1792450000000',
 );
 const AS = get('common/audit.service.js', 'AuditService'),
   Audit = get('common/entities/audit-log.entity.js', 'AuditLog');
-const info = JSON.parse(
-  execFileSync('docker', ['inspect', 'ez-p0-postgres'], { windowsHide: true, encoding: 'utf8' }),
-)[0];
-const env = Object.fromEntries(
-  info.Config.Env.map((s) => [s.slice(0, s.indexOf('=')), s.slice(s.indexOf('=') + 1)]),
-);
-const config = {
-  host: '127.0.0.1',
-  port: 5540,
-  user: env.POSTGRES_USER || 'postgres',
-  password: env.POSTGRES_PASSWORD,
-};
+function dockerConfig() {
+  const info = JSON.parse(
+    execFileSync('docker', ['inspect', 'ez-p0-postgres'], { windowsHide: true, encoding: 'utf8' }),
+  )[0];
+  const env = Object.fromEntries(
+    info.Config.Env.map((s) => [s.slice(0, s.indexOf('=')), s.slice(s.indexOf('=') + 1)]),
+  );
+  return {
+    host: '127.0.0.1',
+    port: 5540,
+    user: env.POSTGRES_USER || 'postgres',
+    password: env.POSTGRES_PASSWORD,
+  };
+}
+const config =
+  process.env.NODE_ENV === 'test' && process.env.DB_HOST === '127.0.0.1' && process.env.DB_PORT
+    ? {
+        host: '127.0.0.1',
+        port: Number(process.env.DB_PORT),
+        user: process.env.DB_USERNAME,
+        password: process.env.DB_PASSWORD,
+      }
+    : dockerConfig();
 const name = 'tlcn_points_qa_' + Date.now();
 let ds;
 const checks = [];
@@ -94,48 +102,38 @@ const checks = [];
     password: config.password,
     database: name,
     entities,
-    synchronize: true,
+    synchronize: false,
     logging: false,
   });
   await ds.initialize();
-  await ds.query(
-    'ALTER TABLE visits DROP COLUMN triage_desk_shift_id; DROP TABLE nurse_desk_shifts; DROP TABLE service_points',
-  );
-  const qr = ds.createQueryRunner();
-  await qr.connect();
-  const migration = new Migration();
-  await qr.startTransaction();
-  await migration.up(qr);
-  await qr.commitTransaction();
-  await qr.startTransaction();
-  await migration.down(qr);
-  await qr.commitTransaction();
-  await qr.startTransaction();
-  await migration.up(qr);
-  await qr.commitTransaction();
   const lifecycle = new Lifecycle();
-  await qr.startTransaction();
-  await lifecycle.up(qr);
-  await qr.commitTransaction();
-  await qr.startTransaction();
-  await lifecycle.down(qr);
-  await qr.commitTransaction();
-  await qr.startTransaction();
-  await lifecycle.up(qr);
-  await qr.commitTransaction();
-  await qr.release();
+  // Include the profile constraints and account_roles view created by migrations.
+  const dir = root + '/compiled/database/migrations';
+  for (const file of fs
+    .readdirSync(dir)
+    .filter((f) => f.endsWith('.js'))
+    .sort()) {
+    const [Migration] = Object.values(require(path.join(dir, file)));
+    const migration = new Migration();
+    await ds.transaction(async (m) => {
+      await migration.up(m.queryRunner);
+      if (/^(179244|179245)/.test(file)) {
+        await migration.down(m.queryRunner);
+        await migration.up(m.queryRunner);
+      }
+    });
+  }
   checks.push('lifecycle timestamp migration up/down/up');
   checks.push('migration up/down/up');
   const users = ds.getRepository(User);
   const make = (role, n) =>
-    users.save(
-      users.create({
+    ds.transaction((m) =>
+      insertAccount(m, {
         email: n + '@example.test',
         name: n,
         role,
         gender: 'MALE',
         isActive: true,
-        accountOrigin: role === 'PATIENT' ? 'PATIENT' : 'STAFF',
       }),
     );
   const adminUser = await make('ADMIN', 'qa.admin'),
@@ -255,6 +253,10 @@ const checks = [];
     lockVisit: (m, id) =>
       m.getRepository(Visit).findOne({ where: { id }, lock: { mode: 'pessimistic_write' } }),
   };
+  const NotificationService = get('notification/notification.service.js', 'NotificationService');
+  const notifications = new NotificationService(
+    ds.getRepository(get('notification/notification.entity.js', 'Notification')),
+  );
   const receiver = new Reception(
     ds.getRepository(get('visit/entities/queue-ticket.entity.js', 'QueueTicket')),
     visits,
@@ -263,7 +265,7 @@ const checks = [];
       queueIssuanceWindows: [{ start: '00:00', end: '24:00' }],
       downstreamEta: { triageCounters: 99, triageMinutes: 7 },
     },
-    {},
+    notifications,
     audit,
   );
   const receive = await Promise.allSettled([
@@ -396,7 +398,7 @@ const checks = [];
         { start: '13:00', end: '17:00' },
       ],
     },
-    {},
+    notifications,
     audit,
   );
   const [closingShift] = await ds.query(

@@ -1,12 +1,13 @@
 import { vietnameseDepartmentName } from '../department-labels';
-import { AfterLoad, Check, Column, Entity } from 'typeorm';
+import { Specialty } from '../../database/entities/profile.entity';
+import { ForeignKey, AfterLoad, Check, Column, Entity } from 'typeorm';
 import { BaseEntity } from '../../database/entities/base.entity';
 import { RoomType } from '../enums/room-type.enum';
 
 @Entity('departments')
 @Check('ck_departments_code_present', `length(btrim("code")) > 0 AND "code" = btrim("code")`)
 @Check('ck_departments_name_present', `length(btrim("name")) > 0`)
-@Check('ck_departments_floor_range', `"floor" BETWEEN 0 AND 20`)
+@Check('ck_departments_floor_range', `"floor" BETWEEN 0 AND 5`)
 @Check('ck_departments_service_positive', `"avgServiceTimeMin" > 0`)
 @Check('ck_departments_quota_positive', `"maxQuotaPerSlot" > 0`)
 @Check('department_archive_inactive', `"archived_at" IS NULL OR "isActive" = false`)
@@ -14,7 +15,12 @@ import { RoomType } from '../enums/room-type.enum';
   'departments_canonical_room_type',
   `"roomType"::text IN ('RECEPTION','TRIAGE','CONSULTATION','LABORATORY','EMERGENCY')`,
 )
+@Check('consultation_specialty', `("roomType"='CONSULTATION') = (specialty_id IS NOT NULL)`)
 export class Department extends BaseEntity {
+  @ForeignKey(() => Specialty)
+  @Column({ name: 'specialty_id', type: 'uuid', nullable: true })
+  specialtyId?: string | null;
+
   @AfterLoad()
   localizeName() {
     if (this.name) this.name = vietnameseDepartmentName(this.name);

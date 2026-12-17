@@ -25,7 +25,7 @@ export class CreateReceptionShiftDto {
   @IsNotEmpty()
   @IsString()
   @Transform(({ value }) => normalizeReceptionDeskCode(value))
-  @Matches(/^(0[1-9]|[1-9][0-9])$/, { message: 'Mã quầy phải từ 01 đến 99.' })
+  @Matches(/^(0[1-9]|10)$/, { message: 'Mã quầy phải từ 01 đến 10.' })
   deskCode: string;
 
   @ApiProperty({ description: 'UUID of receptionist staff assigned to desk' })

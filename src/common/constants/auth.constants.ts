@@ -19,6 +19,7 @@ export const AUTH_PATHS = {
   REFRESH: 'refresh',
   LOGOUT: 'logout',
   ME: 'me',
+  CHANGE_INITIAL_PASSWORD: 'change-initial-password',
 } as const;
 
 export const SESSION_COOKIE_OPTIONS = { httpOnly: true, sameSite: 'lax', path: '/' } as const;

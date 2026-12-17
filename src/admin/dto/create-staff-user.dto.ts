@@ -1,10 +1,16 @@
-import { IsIn } from 'class-validator';
+import { IsDateString, IsIn, Matches } from 'class-validator';
 import { Transform } from 'class-transformer';
+import { IsUUID, ValidateIf } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEmail, IsEnum, IsNotEmpty, IsOptional, IsString, MinLength } from 'class-validator';
+import { IsEmail, IsEnum, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 import { Role } from '../../user/enums/role.enum';
 
 export class CreateStaffUserDto {
+  @ApiPropertyOptional({ description: 'Chuyên khoa của bác sĩ hoặc phòng khám' })
+  @IsUUID()
+  @ValidateIf((_, value) => value !== undefined)
+  specialtyId?: string;
+
   @ApiProperty({ description: 'Full name of staff member', example: 'BS. Nguyễn Văn A' })
   @IsNotEmpty()
   @IsString()
@@ -20,16 +26,6 @@ export class CreateStaffUserDto {
   email: string;
 
   @ApiProperty({
-    description: 'Initial password (min 6 characters)',
-    example: 'Doctor@123',
-    minLength: 6,
-  })
-  @IsNotEmpty()
-  @IsString()
-  @MinLength(6)
-  password: string;
-
-  @ApiProperty({
     enum: Role,
     description: 'Assigned hospital role',
     example: Role.DOCTOR,
@@ -41,11 +37,13 @@ export class CreateStaffUserDto {
   @ApiPropertyOptional({ description: 'Contact phone number', example: '0912345678' })
   @IsOptional()
   @IsString()
+  @MaxLength(10)
   phone?: string;
 
   @ApiPropertyOptional({ description: 'National Citizen ID (CCCD)', example: '079201000123' })
   @IsOptional()
   @IsString()
+  @MaxLength(12)
   nationalId?: string;
 
   @ApiPropertyOptional({ description: 'Gender (MALE, FEMALE)', example: 'MALE' })
@@ -53,4 +51,11 @@ export class CreateStaffUserDto {
   @IsString()
   @IsIn(['MALE', 'FEMALE'], { message: 'Vui lòng chọn Nam hoặc Nữ.' })
   gender?: string;
+
+  @ApiPropertyOptional({ description: 'Date of birth (YYYY-MM-DD)', example: '1990-05-15' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'Ngày sinh phải có định dạng YYYY-MM-DD.' })
+  @IsDateString({ strict: true }, { message: 'Ngày sinh không hợp lệ.' })
+  dateOfBirth?: string;
 }

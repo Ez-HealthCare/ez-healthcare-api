@@ -10,7 +10,7 @@ import {
 } from 'class-validator';
 export class PointInput {
   @IsIn(['RECEPTION', 'TRIAGE']) kind: 'RECEPTION' | 'TRIAGE';
-  @Matches(/^(0[1-9]|[1-9][0-9])$/) code: string;
+  @Matches(/^(0[1-9]|10)$/) code: string;
   @IsString() @Length(1, 120) name: string;
   @IsString()
   @Length(1, 255)

@@ -1,9 +1,11 @@
+import { ForeignKey } from 'typeorm';
 import { Column, Entity, JoinColumn, ManyToOne, OneToOne } from 'typeorm';
 import { BaseEntity } from '../../database/entities/base.entity';
 import { User } from '../../database/entities/user.entity';
 import type { Visit } from './visit.entity';
 
 @Entity('visit_orders')
+@ForeignKey('StaffProfile', ['doctorId'], ['userId'])
 export class VisitOrder extends BaseEntity {
   @Column({ name: 'visit_id', type: 'uuid' })
   visitId: string;
@@ -15,7 +17,11 @@ export class VisitOrder extends BaseEntity {
   @Column({ name: 'doctor_id', type: 'uuid' })
   doctorId: string;
 
-  @ManyToOne(() => User, { nullable: false, onDelete: 'NO ACTION' })
+  @ManyToOne(() => User, {
+    createForeignKeyConstraints: false,
+    nullable: false,
+    onDelete: 'NO ACTION',
+  })
   @JoinColumn({ name: 'doctor_id', foreignKeyConstraintName: 'FK_d7466ae952adae1ec31610c7780' })
   doctor: User;
 

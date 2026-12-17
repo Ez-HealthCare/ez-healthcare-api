@@ -1,3 +1,4 @@
+import { insertAccount } from '../src/database/insert-account';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { INestApplication } from '@nestjs/common';
@@ -53,8 +54,8 @@ describe('Phase C PostgreSQL integration', () => {
   };
 
   const createPatient = async (suffix: string) => {
-    const patient = await db.getRepository(User).save(
-      db.getRepository(User).create({
+    const patient = await db.transaction((m) =>
+      insertAccount(m, {
         email: `phase-c-${suffix}@example.test`,
         name: `Phase C ${suffix}`,
         role: Role.PATIENT,
@@ -426,9 +427,11 @@ describe('Phase C PostgreSQL integration', () => {
 
   it('converts an online request into the live queue, then preserves the handed-off visit in daily records', async () => {
     const { patient } = await createPatient('records-online');
-    await db
-      .getRepository(User)
-      .update(patient.id, { nationalId: '070000009876', insuranceCardNumber: 'TEST-BHYT-9876' });
+    await db.getRepository(User).update(patient.id, { nationalId: '070000009876' });
+    await db.query('UPDATE patients SET "insuranceCardNumber"=$1 WHERE user_id=$2', [
+      'TEST-BHYT-9876',
+      patient.id,
+    ]);
     const pending = await db.getRepository(ReceptionRequest).save(
       db.getRepository(ReceptionRequest).create({
         patientId: patient.id,
@@ -596,11 +599,12 @@ describe('Phase C PostgreSQL integration', () => {
 
   it('allows only the examining doctor to order diagnostics and conclude, and denies an unassigned doctor', async () => {
     const department = await db.getRepository(Department).findOneByOrFail({ code: 'P.102' });
-    const other = await db.getRepository(User).save(
-      db.getRepository(User).create({
+    const other = await db.transaction((m) =>
+      insertAccount(m, {
         email: 'ownership-doctor@example.test',
         name: 'Other room doctor',
         role: Role.DOCTOR,
+        specialtyId: doctor.specialtyId,
         isActive: true,
       }),
     );
@@ -674,19 +678,22 @@ describe('Phase C PostgreSQL integration', () => {
           code,
           name: 'Schedule isolation ' + code,
           roomType: template.roomType,
+          specialtyId: template.specialtyId,
           floor: 1,
         }),
       ),
     );
-    const userRepo = db.getRepository(User);
-    const doctors = await userRepo.save(
+    const doctors = await Promise.all(
       ['a', 'b'].map((suffix) =>
-        userRepo.create({
-          email: 'schedule-race-' + suffix + '@example.test',
-          name: 'Schedule race ' + suffix,
-          role: Role.DOCTOR,
-          isActive: true,
-        }),
+        db.transaction((m) =>
+          insertAccount(m, {
+            email: 'schedule-race-' + suffix + '@example.test',
+            name: 'Schedule race ' + suffix,
+            role: Role.DOCTOR,
+            specialtyId: doctor.specialtyId,
+            isActive: true,
+          }),
+        ),
       ),
     );
     const cookie = await cookieFor(admin);
@@ -717,22 +724,23 @@ describe('Phase C PostgreSQL integration', () => {
   });
 
   it('serializes two examination starts so one room cannot examine two patients at once', async () => {
-    const depRepo = db.getRepository(Department),
-      userRepo = db.getRepository(User);
+    const depRepo = db.getRepository(Department);
     const template = await depRepo.findOneByOrFail({ code: 'P.102' });
     const room = await depRepo.save(
       depRepo.create({
         code: 'P.912',
         name: 'Examination race room',
         roomType: template.roomType,
+        specialtyId: template.specialtyId,
         floor: 1,
       }),
     );
-    const doc = await userRepo.save(
-      userRepo.create({
+    const doc = await db.transaction((m) =>
+      insertAccount(m, {
         email: 'exam-race-doctor@example.test',
         name: 'Exam race doctor',
         role: Role.DOCTOR,
+        specialtyId: doctor.specialtyId,
         isActive: true,
       }),
     );
@@ -852,22 +860,23 @@ describe('Phase C PostgreSQL integration', () => {
   });
 
   it('lets the assigned doctor requeue a returned patient after three calls without duplicate effects', async () => {
-    const depRepo = db.getRepository(Department),
-      userRepo = db.getRepository(User);
+    const depRepo = db.getRepository(Department);
     const template = await depRepo.findOneByOrFail({ code: 'P.102' });
     const room = await depRepo.save(
       depRepo.create({
         code: 'P.913',
         name: 'Doctor requeue test',
         roomType: template.roomType,
+        specialtyId: template.specialtyId,
         floor: 1,
       }),
     );
-    const doc = await userRepo.save(
-      userRepo.create({
+    const doc = await db.transaction((m) =>
+      insertAccount(m, {
         email: 'requeue-doctor@example.test',
         name: 'Requeue doctor',
         role: Role.DOCTOR,
+        specialtyId: doctor.specialtyId,
         isActive: true,
       }),
     );
@@ -991,11 +1000,12 @@ describe('Phase C PostgreSQL integration', () => {
   it('accepts an owner-scoped patient return report once and notifies the room doctor without requeueing', async () => {
     const { patient, cookie: patientCookie } = await createPatient('report-return-owner');
     const { cookie: otherCookie } = await createPatient('report-return-other');
-    const doc = await db.getRepository(User).save(
-      db.getRepository(User).create({
+    const doc = await db.transaction((m) =>
+      insertAccount(m, {
         email: 'return-notify-doctor@example.test',
         name: 'Return notification doctor',
         role: Role.DOCTOR,
+        specialtyId: doctor.specialtyId,
         isActive: true,
       }),
     );
@@ -1005,6 +1015,7 @@ describe('Phase C PostgreSQL integration', () => {
         code: 'P.914',
         name: 'Return reporting room',
         roomType: template.roomType,
+        specialtyId: template.specialtyId,
         floor: 1,
       }),
     );
@@ -1296,12 +1307,12 @@ describe('Phase C PostgreSQL integration', () => {
   });
 
   it('scopes completed doctor history to its signer, filters Vietnam completion dates and remains available without a schedule', async () => {
-    const users = db.getRepository(User);
-    const owner = await users.save(
-      users.create({
+    const owner = await db.transaction((m) =>
+      insertAccount(m, {
         email: 'history-signer@example.test',
         name: 'History signer',
         role: Role.DOCTOR,
+        specialtyId: doctor.specialtyId,
         isActive: true,
       }),
     );
@@ -1416,22 +1427,18 @@ describe('Phase C PostgreSQL integration', () => {
     }
   });
 
-  it('round-trips the latest room schedule and return report migrations without losing seed rows', async () => {
+  it('round-trips the staff role migration without losing seed rows', async () => {
     const usersBefore = await db.getRepository(User).count();
     await app.close();
     app = undefined as unknown as INestApplication;
     await dataSource.initialize();
     try {
       await dataSource.undoLastMigration();
-      await dataSource.undoLastMigration();
       expect(Number((await dataSource.query('SELECT COUNT(*) AS count FROM users'))[0].count)).toBe(
         usersBefore,
       );
       const migrations = await dataSource.runMigrations();
-      expect(migrations.map((migration) => migration.name)).toEqual([
-        'OneDoctorPerRoomShift1792140000000',
-        'PatientReturnReport1792150000000',
-      ]);
+      expect(migrations.map((migration) => migration.name)).toEqual(['StaffRoles1792560000000']);
       expect(Number((await dataSource.query('SELECT COUNT(*) AS count FROM users'))[0].count)).toBe(
         usersBefore,
       );

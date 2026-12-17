@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { Specialty } from '../database/entities/profile.entity';
 import { expect, it } from '@jest/globals';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
@@ -45,7 +46,7 @@ it('keeps UNIQUE code, omits redundant index, and matches floor/check metadata',
   const ds = new DataSource({
     type: 'postgres',
     database: 'metadata_only',
-    entities: [Department],
+    entities: [Department, Specialty],
     synchronize: false,
   });
   await (ds as unknown as { buildMetadatas(): Promise<void> }).buildMetadatas();

@@ -19,7 +19,9 @@ import { LoginStaffDto } from './dto/login-staff.dto';
 import { LoginDto } from './dto/login.dto';
 import { RegisterPatientDto } from './dto/register-patient.dto';
 import { VerifyRegisterDto } from './dto/verify-register.dto';
+import { ChangeInitialPasswordDto } from './dto/change-initial-password.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import { AllowPendingActivation } from './decorators/allow-pending-activation.decorator';
 import { clearSessionCookies, readCookie, setSessionCookies } from './auth.config';
 import {
   AUTH_CONTROLLER_PATH,
@@ -104,8 +106,23 @@ export class AuthController {
     return result;
   }
 
+  @Post(AUTH_PATHS.CHANGE_INITIAL_PASSWORD)
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard)
+  @AllowPendingActivation()
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Change initial temporary password to activate a staff account' })
+  async changeInitialPassword(
+    @Req() req: Request & { user: { id: string } },
+    @Body() dto: ChangeInitialPasswordDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return this.sendSession(res, await this.authService.changeInitialPassword(req.user.id, dto));
+  }
+
   @Get(AUTH_PATHS.ME)
   @UseGuards(JwtAuthGuard)
+  @AllowPendingActivation()
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Return authenticated identity and Patient profile completion state' })
   getMe(@Req() req: Request & { user: unknown }) {

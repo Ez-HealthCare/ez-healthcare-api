@@ -15,6 +15,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcrypt';
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { IsNull, Repository } from 'typeorm';
+import { insertAccount } from '../database/insert-account';
 import { User } from '../database/entities/user.entity';
 import { Role } from '../user/enums/role.enum';
 import { PatientOtp } from './entities/patient-otp.entity';
@@ -25,7 +26,9 @@ import { LoginStaffDto } from './dto/login-staff.dto';
 import { LoginDto } from './dto/login.dto';
 import { RegisterPatientDto } from './dto/register-patient.dto';
 import { VerifyRegisterDto } from './dto/verify-register.dto';
+import { ChangeInitialPasswordDto } from './dto/change-initial-password.dto';
 import { toMeResponse } from '../common/dto/response.dto';
+import { AuditService } from '../common/audit.service';
 import { BrevoMailService } from './brevo-mail.service';
 import {
   ACCESS_SECONDS,
@@ -59,6 +62,7 @@ export class AuthService {
     @InjectRepository(AuthSession) private readonly sessions: Repository<AuthSession>,
     private readonly config: ApiConfigService,
     @Optional() brevoMail?: BrevoMailService,
+    @Optional() private readonly audit?: AuditService,
   ) {
     this.brevoMail = brevoMail || new BrevoMailService(this.config);
   }
@@ -255,14 +259,12 @@ export class AuthService {
         return new UnauthorizedException('This email cannot use patient login.');
       }
       if (!user) {
-        user = await userRepo.save(
-          userRepo.create({
-            email,
-            name: email.split('@')[0],
-            role: Role.PATIENT,
-            isActive: true,
-          }),
-        );
+        user = await insertAccount(manager, {
+          email,
+          name: email.split('@')[0],
+          role: Role.PATIENT,
+          isActive: true,
+        });
       }
       record.isUsed = true;
       await repo.save(record);
@@ -281,7 +283,8 @@ export class AuthService {
       .where('user.email = :email', { email })
       .getOne();
     if (
-      !user?.password ||
+      !user?.role ||
+      !user.password ||
       user.role === Role.PATIENT ||
       !user.isActive ||
       !(await bcrypt.compare(dto.password, user.password))
@@ -298,7 +301,12 @@ export class AuthService {
       .addSelect('user.password')
       .where('user.email = :email', { email })
       .getOne();
-    if (!user?.password || !user.isActive || !(await bcrypt.compare(dto.password, user.password))) {
+    if (
+      !user?.role ||
+      !user.password ||
+      !user.isActive ||
+      !(await bcrypt.compare(dto.password, user.password))
+    ) {
       throw new UnauthorizedException('Email hoặc mật khẩu không chính xác.');
     }
     return this.createSession(user, dto.rememberMe === true);
@@ -329,7 +337,7 @@ export class AuthService {
         throw new ConflictException('Email này đã được đăng ký tài khoản.');
       }
 
-      const user = userRepo.create({
+      await insertAccount(manager, {
         email,
         password: hashedPassword,
         name: dto.name || email.split('@')[0],
@@ -337,7 +345,6 @@ export class AuthService {
         role: Role.PATIENT,
         isActive: false,
       });
-      await userRepo.save(user);
 
       const otpRepo = manager.getRepository(PatientOtp);
       const previous = await otpRepo.findOne({ where: { email }, order: { createdAt: 'DESC' } });
@@ -403,7 +410,7 @@ export class AuthService {
 
       const userRepo = manager.getRepository(User);
       const user = await userRepo.findOne({ where: { email } });
-      if (!user) {
+      if (!user || user.role !== Role.PATIENT) {
         return new BadRequestException('Không tìm thấy hồ sơ đăng ký.');
       }
       user.isActive = true;
@@ -419,11 +426,11 @@ export class AuthService {
     return this.createSession(outcome, dto.rememberMe === true);
   }
 
-  private async createSession(user: User, rememberMe: boolean) {
+  private async createSession(user: User, rememberMe: boolean, sessions = this.sessions) {
     const id = randomUUID();
     const refreshToken = id + '.' + randomBytes(REFRESH_TOKEN_BYTES).toString('base64url');
-    const session = await this.sessions.save(
-      this.sessions.create({
+    const session = await sessions.save(
+      sessions.create({
         id,
         userId: user.id,
         tokenHash: hash(refreshToken),
@@ -471,7 +478,7 @@ export class AuthService {
   async refresh(token?: string) {
     const session = await this.findRefreshSession(token);
     const user = await this.users.findOne({ where: { id: session.userId, isActive: true } });
-    if (!user) throw new UnauthorizedException('Account is inactive.');
+    if (!user?.role) throw new UnauthorizedException('Account is inactive.');
     const nextToken = session.id + '.' + randomBytes(REFRESH_TOKEN_BYTES).toString('base64url');
     const changed = await this.sessions.update(
       { id: session.id, tokenHash: session.tokenHash, revokedAt: IsNull() },
@@ -493,7 +500,55 @@ export class AuthService {
 
   async getMe(id: string) {
     const user = await this.users.findOne({ where: { id, isActive: true } });
-    if (!user) throw new UnauthorizedException('Account is inactive.');
+    if (!user?.role) throw new UnauthorizedException('Account is inactive.');
     return toMeResponse(user);
+  }
+
+  async changeInitialPassword(userId: string, dto: ChangeInitialPasswordDto) {
+    const user = await this.users
+      .createQueryBuilder('user')
+      .addSelect('user.password')
+      .where('user.id = :id', { id: userId })
+      .getOne();
+
+    if (!user?.role || user.role === Role.PATIENT || !user.isActive) {
+      throw new UnauthorizedException('Tài khoản không tồn tại hoặc đã bị khóa.');
+    }
+    if (!user.mustChangePassword) {
+      throw new ConflictException('Tài khoản đã được kích hoạt trước đó.');
+    }
+    if (user.password && (await bcrypt.compare(dto.newPassword, user.password))) {
+      throw new BadRequestException('Mật khẩu mới không được trùng với mật khẩu tạm thời.');
+    }
+
+    const hashedPassword = await bcrypt.hash(dto.newPassword, 10);
+    return this.users.manager.transaction(async (manager) => {
+      const changed = await manager.update(
+        User,
+        { id: user.id, isActive: true, mustChangePassword: true, password: user.password },
+        { password: hashedPassword, mustChangePassword: false },
+      );
+      if (changed.affected !== 1)
+        throw new ConflictException('Tài khoản đã thay đổi, vui lòng đăng nhập lại.');
+      const sessions = manager.getRepository(AuthSession);
+      await sessions.update({ userId: user.id, revokedAt: IsNull() }, { revokedAt: new Date() });
+
+      if (this.audit) {
+        await this.audit.log(
+          {
+            action: 'ACTIVATE_STAFF_ACCOUNT',
+            actorId: user.id,
+            actorRole: user.role,
+            targetEntityType: 'User',
+            targetEntityId: user.id,
+            metadata: { email: user.email, role: user.role },
+          },
+          manager,
+        );
+      }
+
+      user.mustChangePassword = false;
+      return this.createSession(user, false, sessions);
+    });
   }
 }

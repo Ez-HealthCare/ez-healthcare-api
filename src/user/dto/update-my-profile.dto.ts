@@ -39,12 +39,12 @@ export class UpdateMyProfileDto {
 
   @ApiProperty({ example: '0901234567' })
   @IsString()
-  @Matches(/^[0-9+()\-\s]{8,30}$/)
+  @Matches(/^[0-9+()\-\s]{8,10}$/)
   phone: string;
 
   @ApiProperty({ example: '079123456789' })
   @IsString()
-  @Matches(/^\d{9,20}$/)
+  @Matches(/^\d{9,12}$/)
   nationalId: string;
 
   @ApiProperty({ type: [String], example: [] })

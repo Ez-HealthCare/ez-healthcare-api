@@ -5,6 +5,8 @@ import {
   QUEUE_PRIORITY_CONFIG_KEY,
   QUEUE_PRIORITY_DEFAULTS,
 } from '../../common/constants/clinical.constants';
+import { insertAccount } from '../insert-account';
+import { PatientProfile, Specialty } from '../entities/profile.entity';
 import dataSource from '../data-source';
 import { User } from '../entities/user.entity';
 import { Department } from '../../department/entities/department.entity';
@@ -431,30 +433,47 @@ async function runSeed() {
   const configRepo = dataSource.getRepository(SystemConfig);
   const scheduleRepo = dataSource.getRepository(DoctorSchedule);
 
+  const specialties = new Map(
+    (await dataSource.manager.find(Specialty)).map((s) => [s.code, s.id]),
+  );
+  const roomSpecialty: Record<string, string> = {
+    'P.102': 'NTQ',
+    'P.103': 'TM',
+    'P.105': 'HH',
+    'P.106': 'TNT',
+    'P.107': 'LK',
+    'P.108': 'NGTQ',
+  };
+  const demoDoctors: Record<string, string> = {
+    'dr.smith@ezhealthcare.com': 'NTQ',
+    'dr.sarah@ezhealthcare.com': 'TM',
+  };
   // 1. Seed Users
   console.log('--- 1. SEEDING USERS & MEDICAL STAFF ---');
   for (const item of SEED_USERS) {
     const hashedPassword = await bcrypt.hash(item.passwordRaw, BCRYPT_SALT_ROUNDS);
     let user = await userRepo.findOne({ where: { email: item.email } });
     if (!user) {
-      user = userRepo.create({
-        email: item.email,
-        password: hashedPassword,
-        name: item.name,
-        role: item.role,
-        phone: item.phone,
-        nationalId: item.nationalId,
-        insuranceCardNumber: item.insuranceCardNumber,
-        gender: item.gender,
-        dateOfBirth: item.dateOfBirth,
-        allergies: item.allergies,
-        isActive: true,
-      });
-      await userRepo.save(user);
+      user = await dataSource.transaction((manager) =>
+        insertAccount(manager, {
+          specialtyId: specialties.get(demoDoctors[item.email]),
+          email: item.email,
+          password: hashedPassword,
+          name: item.name,
+          role: item.role,
+          phone: item.phone,
+          nationalId: item.nationalId,
+          insuranceCardNumber: item.insuranceCardNumber,
+          gender: item.gender,
+          dateOfBirth: item.dateOfBirth,
+          allergies: item.allergies,
+          isActive: true,
+        }),
+      );
       console.log(`✅ Created User [${item.role}]: ${item.email}`);
     } else {
       user.name = item.name;
-      user.role = item.role;
+      if (user.role !== item.role) throw new Error('Demo account role mismatch: ' + item.email);
       user.password = hashedPassword;
       user.phone = item.phone;
       if (item.nationalId) user.nationalId = item.nationalId;
@@ -462,6 +481,15 @@ async function runSeed() {
       if (item.allergies) user.allergies = item.allergies;
       await userRepo.save(user);
       console.log(`ℹ️ Updated User [${item.role}]: ${item.email}`);
+    }
+    if (user.role === Role.PATIENT && (item.insuranceCardNumber || item.allergies)) {
+      await dataSource.getRepository(PatientProfile).update(
+        { userId: user.id },
+        {
+          insuranceCardNumber: item.insuranceCardNumber,
+          allergies: item.allergies,
+        },
+      );
     }
   }
 
@@ -477,7 +505,10 @@ async function runSeed() {
   for (const deptData of SEED_DEPARTMENTS) {
     let dept = await deptRepo.findOne({ where: { code: deptData.code } });
     if (!dept) {
-      dept = deptRepo.create(deptData);
+      dept = deptRepo.create({
+        ...deptData,
+        specialtyId: specialties.get(roomSpecialty[deptData.code]),
+      });
       await deptRepo.save(dept);
       console.log(`✅ Created Department: ${dept.code} - ${dept.name}`);
     } else {
@@ -524,37 +555,16 @@ async function runSeed() {
   // 4. Keep the demo usable across weekends and midnight without manual reseeding.
   console.log('--- 4. SEEDING 14 DAYS OF DOCTOR SCHEDULES ---');
   const doctors = await userRepo.find({ where: { role: Role.DOCTOR }, order: { email: 'ASC' } });
-  const seededOrder = new Map(
-    SEED_USERS.filter((user) => user.role === Role.DOCTOR).map((user, index) => [
-      user.email,
-      index,
-    ]),
+  const rooms = [...deptMap.values()].filter(
+    (dept) => dept.roomType === 'CONSULTATION' && dept.isActive,
   );
-  doctors.sort(
-    (a, b) =>
-      (seededOrder.get(a.email) ?? 999) - (seededOrder.get(b.email) ?? 999) ||
-      a.email.localeCompare(b.email),
-  );
-  const rooms = [...deptMap.values()].filter((dept) => dept.roomType === 'CONSULTATION');
-  const preferredRooms = new Map<string, Department>();
-  for (const doctor of doctors) {
-    const latest = await scheduleRepo.findOne({
-      where: { doctorId: doctor.id },
-      order: { shiftDate: 'DESC' },
-    });
-    if (latest) {
-      const preferred = await deptRepo.findOne({
-        where: { id: latest.departmentId, isActive: true },
-      });
-      if (preferred?.roomType === 'CONSULTATION') preferredRooms.set(doctor.id, preferred);
-    }
-  }
   const { businessDate } = getBusinessTime();
   for (let dayOffset = 0; dayOffset < 14; dayOffset += 1) {
     const shiftDate = new Date(`${businessDate}T00:00:00.000Z`);
     shiftDate.setUTCDate(shiftDate.getUTCDate() + dayOffset);
-    for (const [index, doctor] of doctors.entries()) {
-      const room = preferredRooms.get(doctor.id) || rooms[index];
+    for (const doctor of doctors) {
+      if (!demoDoctors[doctor.email] || !doctor.isActive || doctor.mustChangePassword) continue;
+      const room = rooms.find((r) => r.specialtyId === doctor.specialtyId);
       if (!room) continue;
       for (const shiftType of [ShiftType.MORNING, ShiftType.AFTERNOON]) {
         let schedule = await scheduleRepo.findOne({

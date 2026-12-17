@@ -1,3 +1,6 @@
+import { insertAccount } from '../database/insert-account';
+import { Specialty } from '../database/entities/profile.entity';
+import { validateSpecialty } from './specialty';
 import { isPastAdminShift } from './schedule-policy';
 import { updateSystemConfig } from './system-config-lifecycle';
 import { createReceptionDeskShift, deleteReceptionDeskShift } from './reception-shift-lifecycle';
@@ -13,8 +16,13 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { BrevoMailService } from '../auth/brevo-mail.service';
+import { ApiConfigService } from '../config/api-config.service';
+import { generateTemporaryPassword, sendStaffActivationMail } from './staff-activation-mail';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Not, IsNull, QueryFailedError, Repository } from 'typeorm';
 import * as bcrypt from 'bcrypt';
@@ -75,6 +83,8 @@ function escapeCsv(val: any): string {
 
 @Injectable()
 export class AdminService {
+  private readonly logger = new Logger(AdminService.name);
+
   constructor(
     @InjectRepository(Department)
     private readonly departmentRepository: Repository<Department>,
@@ -99,6 +109,8 @@ export class AdminService {
     @InjectRepository(ReceptionDeskShift)
     private readonly receptionShiftRepository: Repository<ReceptionDeskShift>,
     private readonly audit: AuditService,
+    @Optional() private readonly brevoMail?: BrevoMailService,
+    @Optional() private readonly config?: ApiConfigService,
   ) {}
 
   // ---------------------------------------------------------
@@ -111,13 +123,16 @@ export class AdminService {
     if (query.search?.trim()) {
       const term = `%${query.search.trim()}%`;
       qb.andWhere(
-        '(user.name ILIKE :term OR user.email ILIKE :term OR user.phone ILIKE :term OR user.nationalId ILIKE :term)',
+        '(user.name ILIKE :term OR user.email ILIKE :term OR user.phone ILIKE :term OR user.nationalId ILIKE :term OR EXISTS (SELECT FROM staff s WHERE s.user_id="user".id AND s.staff_code ILIKE :term))',
         { term },
       );
     }
 
     if (query.role) {
-      qb.andWhere('user.role = :role', { role: query.role });
+      qb.andWhere(
+        'EXISTS (SELECT FROM account_roles ar WHERE ar.id="user".id AND ar.role = :role)',
+        { role: query.role },
+      );
     }
 
     if (query.isActive !== undefined) {
@@ -148,43 +163,73 @@ export class AdminService {
       );
     }
     const email = dto.email.trim().toLowerCase();
-
-    const existingEmail = await this.userRepository.findOne({ where: { email } });
-    if (existingEmail) {
-      throw new ConflictException(`Email ${email} đã được sử dụng.`);
-    }
-
-    if (dto.phone?.trim()) {
-      const phone = dto.phone.trim();
-      const existingPhone = await this.userRepository.findOne({ where: { phone } });
-      if (existingPhone) {
-        throw new ConflictException(`Số điện thoại ${phone} đã được sử dụng.`);
-      }
-    }
-
-    if (dto.nationalId?.trim()) {
-      const nationalId = dto.nationalId.trim();
-      const existingNationalId = await this.userRepository.findOne({ where: { nationalId } });
-      if (existingNationalId) {
-        throw new ConflictException(`CCCD/CMND ${nationalId} đã tồn tại trong hệ thống.`);
-      }
-    }
-
+    const temporaryPassword = generateTemporaryPassword();
     const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash(dto.password, salt);
+    const hashedPassword = await bcrypt.hash(temporaryPassword, salt);
 
-    const user = this.userRepository.create({
-      email,
-      password: hashedPassword,
-      name: dto.name.trim(),
-      role: dto.role,
-      phone: dto.phone?.trim() || null,
-      nationalId: dto.nationalId?.trim() || null,
-      gender: dto.gender || null,
-      isActive: true,
-    } as Partial<User>) as User;
+    const { saved, mailResult } = await this.userRepository.manager.transaction(async (manager) => {
+      const users = manager.getRepository(User);
+      const existingEmail = await users.findOne({ where: { email } });
+      if (existingEmail) {
+        throw new ConflictException(`Email ${email} đã được sử dụng.`);
+      }
 
-    const saved = await this.userRepository.save(user);
+      if (dto.phone?.trim()) {
+        const phone = dto.phone.trim();
+        const existingPhone = await users.findOne({ where: { phone } });
+        if (existingPhone) {
+          throw new ConflictException(`Số điện thoại ${phone} đã được sử dụng.`);
+        }
+      }
+
+      if (dto.nationalId?.trim()) {
+        const nationalId = dto.nationalId.trim();
+        const existingNationalId = await users.findOne({ where: { nationalId } });
+        if (existingNationalId) {
+          throw new ConflictException(`CCCD/CMND ${nationalId} đã tồn tại trong hệ thống.`);
+        }
+      }
+
+      const specialtyId = await validateSpecialty(
+        manager,
+        dto.role === Role.DOCTOR,
+        dto.specialtyId,
+      );
+      const saved = await insertAccount(manager, {
+        specialtyId,
+        email,
+        password: hashedPassword,
+        name: dto.name.trim(),
+        role: dto.role,
+        phone: dto.phone?.trim() || null,
+        nationalId: dto.nationalId?.trim() || null,
+        gender: dto.gender || null,
+        dateOfBirth: dto.dateOfBirth ? new Date(dto.dateOfBirth) : null,
+        isActive: true,
+        mustChangePassword: true,
+      } as Partial<User> & { role: Role });
+
+      let mailResult: { sent: boolean; debugTemporaryPassword?: string } = { sent: false };
+      if (this.brevoMail && this.config) {
+        mailResult = await sendStaffActivationMail(
+          {
+            email: saved.email,
+            name: saved.name,
+            role: saved.role,
+            temporaryPassword,
+            phone: saved.phone,
+            nationalId: saved.nationalId,
+            gender: saved.gender,
+            dateOfBirth: dto.dateOfBirth || null,
+          },
+          this.brevoMail,
+          this.config,
+          this.logger,
+        );
+      }
+
+      return { saved, mailResult };
+    });
 
     await this.audit.log({
       action: 'CREATE_STAFF_USER',
@@ -196,13 +241,21 @@ export class AdminService {
         email: saved.email,
         role: saved.role,
         name: saved.name,
+        mustChangePassword: true,
+        activationEmailSent: mailResult.sent,
       },
     });
 
     // Exclude password from return
     const result = { ...saved } as Partial<User>;
     delete result.password;
-    return result;
+    return {
+      ...result,
+      activationEmailSent: mailResult.sent,
+      ...(mailResult.debugTemporaryPassword
+        ? { debugTemporaryPassword: mailResult.debugTemporaryPassword }
+        : {}),
+    };
   }
 
   async getUserById(id: string) {
@@ -326,6 +379,13 @@ export class AdminService {
       throw e;
     }
   }
+  listSpecialties() {
+    return this.departmentRepository.manager.find(Specialty, {
+      where: { isActive: true },
+      order: { name: 'ASC' },
+    });
+  }
+
   async listDepartments(archived = false) {
     return await this.departmentRepository.find({
       where: { archivedAt: archived ? Not(IsNull()) : IsNull() },
@@ -341,7 +401,13 @@ export class AdminService {
       throw new ConflictException(`Phòng khám với mã ${dto.code} đã tồn tại trong danh mục.`);
     }
 
+    const specialtyId = await validateSpecialty(
+      this.departmentRepository.manager,
+      dto.roomType === RoomType.CONSULTATION,
+      dto.specialtyId,
+    );
     const dept = this.departmentRepository.create({
+      specialtyId,
       code: dto.code.trim(),
       name: vietnameseDepartmentName(dto.name.trim()),
       roomType: dto.roomType,
@@ -427,7 +493,14 @@ export class AdminService {
         throw new NotFoundException(
           `Doctor with ID ${dto.doctorId} not found or role is not DOCTOR.`,
         );
+      if (doctor.mustChangePassword)
+        throw new ConflictException(
+          'Nhân viên chưa đổi mật khẩu kích hoạt tài khoản, chưa thể xếp lịch trực.',
+        );
 
+      if (!doctor.specialtyId || doctor.specialtyId !== dept.specialtyId)
+        throw new ConflictException('Chuyên khoa của bác sĩ không khớp phòng khám.');
+      await validateSpecialty(manager, true, doctor.specialtyId);
       const collision = await scheduleRepository.findOne({
         where: {
           doctorId: dto.doctorId,
@@ -520,7 +593,7 @@ export class AdminService {
         .createQueryBuilder('user')
         .select('user.role', 'role')
         .addSelect('COUNT(*)', 'count')
-        .groupBy('user.role')
+        .groupBy('1')
         .getRawMany(),
     ]);
 

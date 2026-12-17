@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { StaffProfile, Specialty } from '../database/entities/profile.entity';
 import { it, expect, jest, beforeEach, afterEach } from '@jest/globals';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
@@ -26,13 +27,13 @@ it.each([
   ['1', '01'],
   [' 9 ', '09'],
   ['01', '01'],
-  ['99', '99'],
+  ['10', '10'],
 ])('normalizes desk %s to %s', async (input, expected) => {
   const dto = plainToInstance(CreateReceptionShiftDto, { ...base, deskCode: input });
   expect(await validate(dto)).toEqual([]);
   expect(dto.deskCode).toBe(expected);
 });
-it.each(['00', '0', '100', 'A1', '-1', '', 1, null])(
+it.each(['00', '0', '11', '99', '100', 'A1', '-1', '', 1, null])(
   'rejects invalid desk %s',
   async (deskCode) => {
     expect(
@@ -80,7 +81,7 @@ it('maps shiftDate to shift_date and generated absolute timestamptz fields', asy
   const ds = new DataSource({
     type: 'postgres',
     database: 'metadata_only',
-    entities: [ReceptionDeskShift, User],
+    entities: [ReceptionDeskShift, User, StaffProfile, Specialty],
     synchronize: false,
   });
   await (ds as unknown as { buildMetadatas(): Promise<void> }).buildMetadatas();
@@ -96,9 +97,10 @@ it('maps shiftDate to shift_date and generated absolute timestamptz fields', asy
   }
   expect(metadata.indices.filter((i) => i.isUnique)).toHaveLength(2);
   expect(
-    metadata.foreignKeys.find((f) => f.name === 'reception_desk_shifts_receptionist_id_fkey')
-      ?.referencedColumnNames,
-  ).toEqual(['id']);
+    metadata.foreignKeys.find(
+      (f) => f.referencedTablePath === 'staff' && f.columnNames.includes('receptionist_id'),
+    )?.referencedColumnNames,
+  ).toEqual(['user_id']);
 });
 function setup(count = 0, shiftDate = '2026-12-04') {
   const shift = {

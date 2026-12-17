@@ -1,3 +1,5 @@
+import { RoomType } from '../department/enums/room-type.enum';
+import { validateSpecialty } from './specialty';
 import { vietnameseDepartmentName } from '../department/department-labels';
 import { getBusinessTime } from '../visit/business-time';
 import { ConflictException, NotFoundException } from '@nestjs/common';
@@ -71,6 +73,8 @@ export async function changeDepartment(
   now = new Date(),
 ) {
   return repository.manager.transaction(async (manager) => {
+    if (updates.roomType !== undefined || updates.specialtyId !== undefined)
+      await manager.query('SELECT pg_advisory_xact_lock(179222,1)');
     const repo = manager.getRepository(Department);
     const room = await repo.findOne({ where: { id }, lock: { mode: 'pessimistic_write' } });
     if (!room) throw new NotFoundException('Không tìm thấy phòng.');
@@ -82,6 +86,20 @@ export async function changeDepartment(
       const check = await departmentClosureCheck(manager, room, now);
       if (!check.canPause)
         throw new ConflictException({ message: check.blockers.join(' '), closureCheck: check });
+    }
+    if (updates.roomType !== undefined || updates.specialtyId !== undefined) {
+      const consultation = (updates.roomType ?? room.roomType) === RoomType.CONSULTATION;
+      const specialtyId = await validateSpecialty(
+        manager,
+        consultation,
+        updates.specialtyId ?? (consultation ? room.specialtyId : null),
+      );
+      if (specialtyId !== room.specialtyId) {
+        const { work, schedules } = await departmentClosureCheck(manager, room, now);
+        if (schedules.length || Number(work.visits) || Number(work.steps) || Number(work.tickets))
+          throw new ConflictException('Phòng còn lịch hoặc lượt khám chưa kết thúc.');
+        room.specialtyId = specialtyId;
+      }
     }
     const wasActive = room.isActive;
     Object.assign(
