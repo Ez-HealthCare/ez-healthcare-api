@@ -10,7 +10,6 @@ export interface AuditLogEntry {
   targetEntityType: string;
   targetEntityId: string;
   metadata?: Record<string, any> | null;
-  ipAddress?: string | null;
 }
 
 @Injectable()
@@ -40,7 +39,6 @@ export class AuditService {
       targetEntityType: entry.targetEntityType,
       targetEntityId: entry.targetEntityId,
       metadata: entry.metadata ?? null,
-      ipAddress: entry.ipAddress ?? null,
     });
     return await repo.save(auditLog);
   }

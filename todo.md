@@ -397,7 +397,7 @@ You are working on a NestJS 12 + TypeScript + TypeORM healthcare API.
 
 ## Task: Create Global Audit Trail
 
-1. Create `src/common/entities/audit-log.entity.ts` mapping table `audit_logs` with fields: `id (uuid)`, `action (varchar 50)`, `actorId (uuid)`, `actorRole (varchar 50)`, `targetEntityType (varchar 50)`, `targetEntityId (uuid)`, `metadata (jsonb)`, `ipAddress (inet)`, `createdAt (timestamp)`.
+1. Create `src/common/entities/audit-log.entity.ts` mapping table `audit_logs` with fields: `id (uuid)`, `action (varchar 50)`, `actorId (uuid)`, `actorRole (varchar 50)`, `targetEntityType (varchar 50)`, `targetEntityId (uuid)`, `metadata (jsonb)`, `createdAt (timestamp)`.
 2. Create `src/common/audit.service.ts` with `log(entry)`, `getByTarget()`, and `getByActor()`.
 3. Create `src/common/audit.module.ts` as `@Global()` module exporting `AuditService`.
 4. Register `AuditModule` in `src/app.module.ts`.
