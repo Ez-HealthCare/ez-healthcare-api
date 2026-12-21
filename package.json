@@ -23,6 +23,7 @@
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
     "test:watch": "node --experimental-vm-modules node_modules/jest/bin/jest.js --watch",
     "test:cov": "node --experimental-vm-modules node_modules/jest/bin/jest.js --coverage",
+    "test:admin:cov": "npm run test:cov -- --runInBand --collectCoverageFrom=\"src/admin/**/*.ts\" --collectCoverageFrom=\"src/service-point/**/*.ts\" --collectCoverageFrom=\"!src/**/*.spec.ts\" --coverageDirectory=coverage/admin --coverageReporters=text-summary --coverageReporters=json-summary --coverageReporters=html",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config ./test/jest-e2e.json",
     "prepare": "husky",

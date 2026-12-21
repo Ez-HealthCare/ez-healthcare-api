@@ -24,7 +24,14 @@ import { BrevoMailService } from '../auth/brevo-mail.service';
 import { ApiConfigService } from '../config/api-config.service';
 import { generateTemporaryPassword, sendStaffActivationMail } from './staff-activation-mail';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Not, IsNull, QueryFailedError, Repository } from 'typeorm';
+import {
+  Not,
+  IsNull,
+  QueryFailedError,
+  Repository,
+  type WhereExpressionBuilder,
+  type SelectQueryBuilder,
+} from 'typeorm';
 import * as bcrypt from 'bcrypt';
 import { Role } from '../user/enums/role.enum';
 import { RoomType } from '../department/enums/room-type.enum';
@@ -72,7 +79,43 @@ function businessDateBoundary(date: string, nextDay = false) {
   return new Date(midnight.getTime() - VN_OFFSET_MS);
 }
 
-function escapeCsv(val: any): string {
+async function paginate<T extends User | AuditLog>(
+  qb: SelectQueryBuilder<T>,
+  query: { page?: number; limit?: number },
+) {
+  const page = query.page || 1;
+  const limit = query.limit || 20;
+  const [items, total] = await qb
+    .skip((page - 1) * limit)
+    .take(limit)
+    .getManyAndCount();
+  return { items, total, page, limit, totalPages: Math.ceil(total / limit) };
+}
+
+function applyReportPeriod(
+  qb: WhereExpressionBuilder,
+  field: 'visit.createdAt' | 'forecast.queuedAt' | 'vital.createdAt',
+  { startDate, endDate }: AdminReportsQueryDto,
+) {
+  if (startDate)
+    qb.andWhere(`${field} >= :startDate`, { startDate: businessDateBoundary(startDate) });
+  if (endDate) qb.andWhere(`${field} < :endDate`, { endDate: businessDateBoundary(endDate, true) });
+}
+
+function filterVisitReport(qb: WhereExpressionBuilder, query: AdminReportsQueryDto) {
+  applyReportPeriod(qb, 'visit.createdAt', query);
+  if (query.departmentId) {
+    qb.andWhere('(visit.initialDepartmentId = :deptId OR visit.currentDepartmentId = :deptId)', {
+      deptId: query.departmentId,
+    });
+  }
+}
+
+function percentage(count: number, total: number) {
+  return total ? Number(((count / total) * 100).toFixed(1)) : 0;
+}
+
+function escapeCsv(val: unknown): string {
   if (val === null || val === undefined) return '';
   const str = String(val);
   if (str.includes(',') || str.includes('"') || str.includes('\n') || str.includes('\r')) {
@@ -141,19 +184,7 @@ export class AdminService {
 
     qb.orderBy({ 'user.createdAt': 'DESC', 'user.id': 'DESC' });
 
-    const page = query.page || 1;
-    const limit = query.limit || 20;
-    qb.skip((page - 1) * limit).take(limit);
-
-    const [items, total] = await qb.getManyAndCount();
-
-    return {
-      items,
-      total,
-      page,
-      limit,
-      totalPages: Math.ceil(total / limit),
-    };
+    return paginate(qb, query);
   }
 
   async createStaffUser(dto: CreateStaffUserDto, actor: Actor) {
@@ -501,14 +532,10 @@ export class AdminService {
       if (!doctor.specialtyId || doctor.specialtyId !== dept.specialtyId)
         throw new ConflictException('Chuyên khoa của bác sĩ không khớp phòng khám.');
       await validateSpecialty(manager, true, doctor.specialtyId);
+      const slot = { shiftDate: new Date(dto.shiftDate), shiftType: dto.shiftType };
       const collision = await scheduleRepository.findOne({
-        where: {
-          doctorId: dto.doctorId,
-          shiftDate: new Date(dto.shiftDate),
-          shiftType: dto.shiftType,
-        },
+        where: { doctorId: dto.doctorId, ...slot },
       });
-
       if (collision) {
         throw new ConflictException(
           `Schedule collision: Doctor already assigned to clinic during the ${dto.shiftType} shift on this date.`,
@@ -516,11 +543,7 @@ export class AdminService {
       }
 
       const roomCollision = await scheduleRepository.findOne({
-        where: {
-          departmentId: dept.id,
-          shiftDate: new Date(dto.shiftDate),
-          shiftType: dto.shiftType,
-        },
+        where: { departmentId: dept.id, ...slot },
       });
       if (roomCollision)
         throw new ConflictException('Room already has a doctor assigned for this date and shift.');
@@ -528,8 +551,7 @@ export class AdminService {
       const schedule = scheduleRepository.create({
         doctorId: dto.doctorId,
         departmentId: dept.id,
-        shiftDate: new Date(dto.shiftDate),
-        shiftType: dto.shiftType,
+        ...slot,
         maxQuota: dto.maxQuota ?? dept.maxQuotaPerSlot,
         slotDurationMin: dto.slotDurationMin ?? dept.avgServiceTimeMin,
       });
@@ -776,19 +798,7 @@ export class AdminService {
 
     qb.orderBy({ 'log.createdAt': 'DESC', 'log.id': 'DESC' });
 
-    const page = query.page || 1;
-    const limit = query.limit || 20;
-    qb.skip((page - 1) * limit).take(limit);
-
-    const [items, total] = await qb.getManyAndCount();
-
-    return {
-      items,
-      total,
-      page,
-      limit,
-      totalPages: Math.ceil(total / limit),
-    };
+    return paginate(qb, query);
   }
 
   // ---------------------------------------------------------
@@ -800,21 +810,7 @@ export class AdminService {
       .createQueryBuilder('visit')
       .leftJoinAndSelect('visit.vital', 'vital');
 
-    if (query.startDate) {
-      qb.andWhere('visit.createdAt >= :startDate', {
-        startDate: businessDateBoundary(query.startDate),
-      });
-    }
-    if (query.endDate) {
-      qb.andWhere('visit.createdAt < :endDate', {
-        endDate: businessDateBoundary(query.endDate, true),
-      });
-    }
-    if (query.departmentId) {
-      qb.andWhere('(visit.initialDepartmentId = :deptId OR visit.currentDepartmentId = :deptId)', {
-        deptId: query.departmentId,
-      });
-    }
+    filterVisitReport(qb, query);
 
     const visits = await qb.getMany();
     const totalVisits = visits.length;
@@ -832,8 +828,7 @@ export class AdminService {
       totalVisits,
       uniquePatients: uniquePatients.size,
       statEmergencyCount,
-      emergencyRate:
-        totalVisits > 0 ? Number(((statEmergencyCount / totalVisits) * 100).toFixed(1)) : 0,
+      emergencyRate: percentage(statEmergencyCount, totalVisits),
       byStatus,
     };
   }
@@ -844,16 +839,7 @@ export class AdminService {
     });
 
     const qb = this.visitRepository.createQueryBuilder('visit');
-    if (query.startDate) {
-      qb.andWhere('visit.createdAt >= :startDate', {
-        startDate: businessDateBoundary(query.startDate),
-      });
-    }
-    if (query.endDate) {
-      qb.andWhere('visit.createdAt < :endDate', {
-        endDate: businessDateBoundary(query.endDate, true),
-      });
-    }
+    applyReportPeriod(qb, 'visit.createdAt', query);
 
     const visits = await qb.getMany();
     const initialCounts: Record<string, number> = {};
@@ -888,102 +874,48 @@ export class AdminService {
 
   async getEtaPerformance(query: AdminReportsQueryDto) {
     const qb = this.etaForecastRepository.createQueryBuilder('forecast');
-    if (query.startDate) {
-      qb.andWhere('forecast.queuedAt >= :startDate', {
-        startDate: businessDateBoundary(query.startDate),
-      });
-    }
-    if (query.endDate) {
-      qb.andWhere('forecast.queuedAt < :endDate', {
-        endDate: businessDateBoundary(query.endDate, true),
-      });
-    }
+    applyReportPeriod(qb, 'forecast.queuedAt', query);
 
     const forecasts = await qb.getMany();
-    const evaluated = forecasts.filter((f) => f.actualStartedAt && f.estimatedStartAt);
+    const distribution = { under3Min: 0, from3To5Min: 0, from5To10Min: 0, over10Min: 0 };
+    let evaluatedCount = 0;
+    let totalErrorMs = 0;
+    let totalActualMs = 0;
+    let totalEstimatedMs = 0;
+    const minute = 60_000;
 
-    if (evaluated.length === 0) {
-      return {
-        totalForecasts: forecasts.length,
-        evaluatedCount: 0,
-        maeMinutes: 0,
-        avgActualWaitMinutes: 0,
-        avgEstimatedWaitMinutes: 0,
-        within3MinCount: 0,
-        within3MinRate: 0,
-        within5MinCount: 0,
-        within5MinRate: 0,
-        distribution: {
-          under3Min: 0,
-          from3To5Min: 0,
-          from5To10Min: 0,
-          over10Min: 0,
-        },
-      };
-    }
-
-    let totalAbsErrorSec = 0;
-    let totalActualWaitSec = 0;
-    let totalEstimatedWaitSec = 0;
-    let within3MinCount = 0;
-    let within5MinCount = 0;
-    let under3Min = 0;
-    let from3To5Min = 0;
-    let from5To10Min = 0;
-    let over10Min = 0;
-
-    for (const f of evaluated) {
-      const actualStart = new Date(f.actualStartedAt!).getTime();
-      const estStart = new Date(f.estimatedStartAt!).getTime();
+    for (const f of forecasts) {
+      if (!f.actualStartedAt || !f.estimatedStartAt) continue;
+      const actual = new Date(f.actualStartedAt).getTime();
+      const estimated = new Date(f.estimatedStartAt).getTime();
       const queued = new Date(f.queuedAt).getTime();
+      const errorMs = Math.abs(actual - estimated);
+      evaluatedCount++;
+      totalErrorMs += errorMs;
+      totalActualMs += Math.max(0, actual - queued);
+      totalEstimatedMs += Math.max(0, estimated - queued);
 
-      const absErrorSec = Math.abs(actualStart - estStart) / 1000;
-      const absErrorMin = absErrorSec / 60;
-      totalAbsErrorSec += absErrorSec;
-
-      const actualWaitSec = Math.max(0, (actualStart - queued) / 1000);
-      const estWaitSec = Math.max(0, (estStart - queued) / 1000);
-      totalActualWaitSec += actualWaitSec;
-      totalEstimatedWaitSec += estWaitSec;
-
-      if (absErrorMin <= 3) {
-        within3MinCount++;
-        under3Min++;
-      } else if (absErrorMin <= 5) {
-        within5MinCount++;
-        from3To5Min++;
-      } else if (absErrorMin <= 10) {
-        from5To10Min++;
-      } else {
-        over10Min++;
-      }
+      if (errorMs <= 3 * minute) distribution.under3Min++;
+      else if (errorMs <= 5 * minute) distribution.from3To5Min++;
+      else if (errorMs <= 10 * minute) distribution.from5To10Min++;
+      else distribution.over10Min++;
     }
 
-    within5MinCount += within3MinCount; // within 5 min includes within 3 min
-
-    const n = evaluated.length;
-    const maeMinutes = Number((totalAbsErrorSec / (n * 60)).toFixed(2));
-    const avgActualWaitMinutes = Number((totalActualWaitSec / (n * 60)).toFixed(1));
-    const avgEstimatedWaitMinutes = Number((totalEstimatedWaitSec / (n * 60)).toFixed(1));
-    const within3MinRate = Number(((within3MinCount / n) * 100).toFixed(1));
-    const within5MinRate = Number(((within5MinCount / n) * 100).toFixed(1));
-
+    const averageMinutes = (ms: number, precision = 1) =>
+      evaluatedCount ? Number((ms / (evaluatedCount * minute)).toFixed(precision)) : 0;
+    const within3MinCount = distribution.under3Min;
+    const within5MinCount = within3MinCount + distribution.from3To5Min;
     return {
       totalForecasts: forecasts.length,
-      evaluatedCount: n,
-      maeMinutes,
-      avgActualWaitMinutes,
-      avgEstimatedWaitMinutes,
+      evaluatedCount,
+      maeMinutes: averageMinutes(totalErrorMs, 2),
+      avgActualWaitMinutes: averageMinutes(totalActualMs),
+      avgEstimatedWaitMinutes: averageMinutes(totalEstimatedMs),
       within3MinCount,
-      within3MinRate,
+      within3MinRate: percentage(within3MinCount, evaluatedCount),
       within5MinCount,
-      within5MinRate,
-      distribution: {
-        under3Min,
-        from3To5Min,
-        from5To10Min,
-        over10Min,
-      },
+      within5MinRate: percentage(within5MinCount, evaluatedCount),
+      distribution,
     };
   }
 
@@ -992,16 +924,7 @@ export class AdminService {
       .createQueryBuilder('vital')
       .innerJoinAndSelect('vital.visit', 'visit');
 
-    if (query.startDate) {
-      qb.andWhere('vital.createdAt >= :startDate', {
-        startDate: businessDateBoundary(query.startDate),
-      });
-    }
-    if (query.endDate) {
-      qb.andWhere('vital.createdAt < :endDate', {
-        endDate: businessDateBoundary(query.endDate, true),
-      });
-    }
+    applyReportPeriod(qb, 'vital.createdAt', query);
 
     const vitals = await qb.getMany();
     const total = vitals.length;
@@ -1021,7 +944,7 @@ export class AdminService {
       totalVitals: total,
       redFlags: {
         count: redFlagCount,
-        percentage: total > 0 ? Number(((redFlagCount / total) * 100).toFixed(1)) : 0,
+        percentage: percentage(redFlagCount, total),
         reasons: redFlagReasons,
       },
     };
@@ -1036,21 +959,7 @@ export class AdminService {
       .leftJoinAndSelect('visit.vital', 'vital')
       .orderBy('visit.createdAt', 'DESC');
 
-    if (query.startDate) {
-      qb.andWhere('visit.createdAt >= :startDate', {
-        startDate: businessDateBoundary(query.startDate),
-      });
-    }
-    if (query.endDate) {
-      qb.andWhere('visit.createdAt < :endDate', {
-        endDate: businessDateBoundary(query.endDate, true),
-      });
-    }
-    if (query.departmentId) {
-      qb.andWhere('(visit.initialDepartmentId = :deptId OR visit.currentDepartmentId = :deptId)', {
-        deptId: query.departmentId,
-      });
-    }
+    filterVisitReport(qb, query);
 
     const visits = await qb.getMany();
 

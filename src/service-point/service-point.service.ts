@@ -32,8 +32,10 @@ export class ServicePointService {
   }
   async point(input: PointInput, actor: PointActor, id?: string) {
     return this.transaction(async (m) => {
-      if (!input.name.trim()) throw new BadRequestException('Nhập tên điểm phục vụ.');
-      if (!input.location?.trim()) throw new BadRequestException('Vui lòng nhập vị trí / tầng.');
+      const name = input.name.trim();
+      const location = input.location?.trim();
+      if (!name) throw new BadRequestException('Nhập tên điểm phục vụ.');
+      if (!location) throw new BadRequestException('Vui lòng nhập vị trí / tầng.');
       let previous: { name: string; location: string } | undefined;
       if (id) {
         const [old] = await m.query('SELECT * FROM service_points WHERE id=$1', [id]);
@@ -54,11 +56,11 @@ export class ServicePointService {
       const [saved] = id
         ? await m.query(
             'WITH saved AS (UPDATE service_points SET name=$2,location=$3,updated_at=now() WHERE id=$1 RETURNING *) SELECT * FROM saved',
-            [id, input.name.trim(), input.location?.trim() ?? ''],
+            [id, name, location],
           )
         : await m.query(
             'INSERT INTO service_points(kind,code,name,location) VALUES($1,$2,$3,$4) RETURNING *',
-            [input.kind, input.code, input.name.trim(), input.location?.trim() ?? ''],
+            [input.kind, input.code, name, location],
           );
       await this.log(m, actor, id ? 'UPDATE_SERVICE_POINT' : 'CREATE_SERVICE_POINT', saved.id, {
         kind: saved.kind,
