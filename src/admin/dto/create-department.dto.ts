@@ -1,11 +1,17 @@
 import { Transform } from 'class-transformer';
 import { IsNotEmpty as RequiredText, MaxLength, ValidateIf } from 'class-validator';
 import { vietnameseDepartmentName } from '../../department/department-labels';
+import { IsUUID } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsEnum, IsInt, IsNotEmpty, IsString, Max, Min } from 'class-validator';
 import { RoomType } from '../../department/enums/room-type.enum';
 
 export class CreateDepartmentDto {
+  @ApiPropertyOptional({ description: 'Chuyên khoa của bác sĩ hoặc phòng khám' })
+  @IsUUID()
+  @ValidateIf((_, value) => value !== undefined)
+  specialtyId?: string;
+
   @ApiProperty({ description: 'Unique code for department (e.g. P.109)', example: 'P.109' })
   @IsNotEmpty()
   @IsString()

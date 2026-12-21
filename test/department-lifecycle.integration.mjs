@@ -1,3 +1,4 @@
+import { insertAccount } from '../dist/database/insert-account.js';
 import { AdminService } from '../dist/admin/admin.service.js';
 import { restoreDepartment } from '../dist/admin/department-lifecycle.js';
 import 'reflect-metadata';
@@ -21,8 +22,8 @@ const ds = new DataSource({
   type: 'postgres',
   host: '127.0.0.1',
   port: Number(process.env.DB_PORT),
-  username: 'postgres',
-  password: 'room_qa_only',
+  username: process.env.DB_USERNAME ?? 'postgres',
+  password: process.env.DB_PASSWORD ?? 'room_qa_only',
   database: 'room_qa',
   entities: [root + '/**/*.entity.js'],
   migrations: [root + '/database/migrations/*.js'],
@@ -39,15 +40,19 @@ try {
   await ds.runMigrations({ transaction: 'each' });
   const rooms = ds.getRepository(Department),
     audit = new AuditService(ds.getRepository(AuditLog));
-  const [admin] = await ds.query(
-    "INSERT INTO users(email,name,role) VALUES('qa-admin@example.test','QA admin','ADMIN') RETURNING id",
-  );
-  const [doctor] = await ds.query(
-    "INSERT INTO users(email,name,role) VALUES('qa-doc@example.test','QA doctor','DOCTOR') RETURNING id",
-  );
-  const [patient] = await ds.query(
-    "INSERT INTO users(email,name,role) VALUES('qa-patient@example.test','QA patient','PATIENT') RETURNING id",
-  );
+  const [{ id: specialtyId }] = await ds.query("SELECT id FROM specialties WHERE code='NTQ'");
+  const user = (role) =>
+    ds.transaction((m) =>
+      insertAccount(m, {
+        email: 'qa-' + role + '@example.test',
+        name: 'QA ' + role,
+        role,
+        specialtyId: role === 'DOCTOR' ? specialtyId : null,
+      }),
+    );
+  const admin = await user('ADMIN'),
+    doctor = await user('DOCTOR'),
+    patient = await user('PATIENT');
   const actor = { id: admin.id, role: 'ADMIN' },
     after = new Date('2026-11-26T11:00:00Z');
   let seq = 900;
@@ -57,6 +62,7 @@ try {
         code: 'P.' + seq++,
         name: 'QA room',
         roomType: 'CONSULTATION',
+        specialtyId: extra.roomType ? null : specialtyId,
         isActive: true,
         ...extra,
       }),
@@ -77,7 +83,7 @@ try {
     return v;
   };
   await test('current shift blocks even an empty CLS room', async () => {
-    const r = await room({ roomType: 'IMAGING' });
+    const r = await room({ roomType: 'LABORATORY' });
     assert.equal((await check(r, new Date('2026-11-26T01:00:00Z'))).canPause, false);
   });
   await test('future schedules block pause across week/month', async () => {

@@ -36,7 +36,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       throw new UnauthorizedException('Session expired.');
     }
     const user = await this.users.findOne({ where: { id: payload.sub, isActive: true } });
-    if (!user) throw new UnauthorizedException('Account is inactive.');
+    if (!user?.role) throw new UnauthorizedException('Account is inactive.');
     return user;
   }
 }

@@ -239,6 +239,52 @@ Ensure you have the following installed on your machine:
 
 We use TypeORM migrations to track and execute schema changes safely.
 
+### Chuyển vai trò từ `users` sang `staff`
+
+Sao lưu DB, dừng các tiến trình ghi và đặt `DB_SYNC=false`. Chạy `npm run build`
+rồi `node --loader ./esm-loader.mjs dist/database/setup.js`. Mỗi migration
+dùng một transaction riêng. DB trống có thể chạy thẳng cả hai bước.
+
+1. `PrepareSpecialties` cấp mã nhân viên duy nhất, tạo danh mục chuyên khoa
+   và gán các phòng mẫu khớp cả mã lẫn tên. Bác sĩ đang khóa có thể để trống
+   chuyên khoa và phải gán trước khi mở khóa. Nếu bác sĩ đang hoạt động hoặc
+   phòng khám thiếu chuyên khoa, hoặc có
+   lịch không khớp, `StaffRoles` dừng và giữ nguyên `users.role`.
+2. Trong thời gian chuyển đổi, dùng các truy vấn dưới đây để đối chiếu
+   với phân công thực tế. Không suy ra chuyên khoa từ lịch cũ.
+
+```sql
+SELECT id, code, name FROM specialties WHERE "isActive";
+SELECT s.user_id, s.staff_code, u.name, s.specialty_id
+FROM staff s JOIN users u ON u.id = s.user_id WHERE u.role = 'DOCTOR';
+SELECT id, code, name, specialty_id FROM departments WHERE "roomType" = 'CONSULTATION';
+
+-- Truyền $1 là UUID của bác sĩ hoặc phòng, $2 là mã chuyên khoa đã xác nhận.
+UPDATE staff s SET specialty_id = sp.id FROM specialties sp, users u
+WHERE s.user_id = $1 AND u.id = s.user_id AND u.role = 'DOCTOR'
+  AND sp.code = $2 AND sp."isActive";
+UPDATE departments SET specialty_id = sp.id FROM specialties sp
+WHERE departments.id = $1 AND "roomType" = 'CONSULTATION'
+  AND sp.code = $2 AND sp."isActive";
+
+SELECT ds."shiftDate", ds."shiftType", s.staff_code, d.code
+FROM doctor_schedules ds JOIN staff s ON s.user_id = ds.doctor_id
+JOIN departments d ON d.id = ds.department_id
+WHERE ds."shiftDate" >= (now() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date
+  AND (s.specialty_id IS NULL OR s.specialty_id IS DISTINCT FROM d.specialty_id);
+```
+
+3. Sau khi đối chiếu và điều chỉnh các ca xung đột, chạy lại `setup.js` như trên.
+   Kiểm tra `SELECT role, count(*) FROM account_roles GROUP BY role` và đối chiếu
+   tổng với `SELECT count(*) FROM users` trước khi mở lại API và dashboard mới.
+   Chỉ chạy seed trên DB demo.
+
+Nếu cần trở về API cũ, dừng ghi và kiểm tra migration cuối. Khi migration
+cuối là `StaffRoles1792560000000`, chạy
+`node --loader ./esm-loader.mjs node_modules/typeorm/cli.js migration:revert -d dist/database/data-source.js`
+một lần. Bước này khôi phục `users.role` và giữ mã nhân viên cùng chuyên khoa.
+Giữ lại `PrepareSpecialties` để tránh mất dữ liệu.
+
 | Command                                                        | Description                                          |
 | :------------------------------------------------------------- | :--------------------------------------------------- |
 | `npm run migration:run`                                        | Executes all pending migrations                      |

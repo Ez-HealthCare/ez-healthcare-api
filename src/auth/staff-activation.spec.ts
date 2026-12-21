@@ -99,6 +99,9 @@ describe('Staff Email Activation & First-Login Password Change', () => {
       create: jest.fn<any>((x) => x),
       save: jest.fn<any>((x) => Promise.resolve(x)),
     };
+    usersRepo.manager = {
+      transaction: (fn: any) => fn({ update: usersRepo.update, getRepository: () => sessionsRepo }),
+    };
     const jwt: any = { sign: jest.fn<any>().mockReturnValue('fresh-jwt') };
     const audit: any = { log: jest.fn<any>().mockResolvedValue(undefined) };
     const config: any = { brevo: {} };
@@ -126,12 +129,14 @@ describe('Staff Email Activation & First-Login Password Change', () => {
     });
     expect(session.accessToken).toBe('fresh-jwt');
     expect(usersRepo.update).toHaveBeenCalledWith(
-      { id: 'u-staff-1' },
+      expect.anything(),
+      expect.objectContaining({ id: 'u-staff-1', mustChangePassword: true }),
       expect.objectContaining({ mustChangePassword: false }),
     );
     expect(sessionsRepo.update).toHaveBeenCalled();
     expect(audit.log).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'ACTIVATE_STAFF_ACCOUNT' }),
+      expect.anything(),
     );
 
     // Already activated -> 409

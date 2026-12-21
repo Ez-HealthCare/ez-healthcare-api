@@ -136,6 +136,11 @@ export class AdminController {
     return this.adminService.saveDiagnostic(dto, req.user, id);
   }
 
+  @Get('specialties')
+  listSpecialties() {
+    return this.adminService.listSpecialties();
+  }
+
   @Get('departments')
   @ApiOperation({ summary: 'Admin: retrieve all clinic and lab departments' })
   @ApiResponse({ status: 200, description: 'List of all departments' })

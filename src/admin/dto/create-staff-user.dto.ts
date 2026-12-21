@@ -1,10 +1,16 @@
 import { IsDateString, IsIn, Matches } from 'class-validator';
 import { Transform } from 'class-transformer';
+import { IsUUID, ValidateIf } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsEmail, IsEnum, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 import { Role } from '../../user/enums/role.enum';
 
 export class CreateStaffUserDto {
+  @ApiPropertyOptional({ description: 'Chuyên khoa của bác sĩ hoặc phòng khám' })
+  @IsUUID()
+  @ValidateIf((_, value) => value !== undefined)
+  specialtyId?: string;
+
   @ApiProperty({ description: 'Full name of staff member', example: 'BS. Nguyễn Văn A' })
   @IsNotEmpty()
   @IsString()

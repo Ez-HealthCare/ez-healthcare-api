@@ -3,11 +3,11 @@ import { ApiConfigModule } from '../config/api-config.module';
 import { ApiConfigService } from '../config/api-config.service';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
-import { PatientProfile, StaffProfile } from './entities/profile.entity';
+import { PatientProfile, StaffProfile, Specialty } from './entities/profile.entity';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([PatientProfile, StaffProfile]),
+    TypeOrmModule.forFeature([PatientProfile, StaffProfile, Specialty]),
     TypeOrmModule.forRootAsync({
       imports: [ApiConfigModule],
       inject: [ApiConfigService],
