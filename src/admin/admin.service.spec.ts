@@ -412,6 +412,43 @@ describe('AdminService', () => {
       ).rejects.toThrow(BadRequestException);
     });
 
+    it('rejects moving a rule to a missing room before writing or logging', async () => {
+      mockTriageRuleRepo.findOne.mockResolvedValueOnce({ id: 'r', targetDepartmentId: 'old' });
+      mockDepartmentRepo.findOne.mockResolvedValueOnce(null);
+      await expect(
+        service.updateTriageRule('r', { targetDepartmentId: 'missing' }, adminActor),
+      ).rejects.toMatchObject({ status: 404 });
+      expect(mockTriageRuleRepo.save).not.toHaveBeenCalled();
+      expect(mockAuditService.log).not.toHaveBeenCalled();
+    });
+    it('preserves explicit false and empty tags, then audits removal by symptom code', async () => {
+      const rule = {
+        id: 'r',
+        symptomCode: 'SYM_TEST',
+        isRedFlag: true,
+        contraindicationTags: ['old'],
+      };
+      mockTriageRuleRepo.findOne.mockResolvedValueOnce({ ...rule }).mockResolvedValueOnce(rule);
+      const patch = {
+        isRedFlag: false,
+        contraindicationTags: [],
+        priorityWeight: 1,
+        symptomName: ' Test ',
+      };
+      await expect(service.updateTriageRule('r', patch, adminActor)).resolves.toMatchObject({
+        ...patch,
+        symptomName: 'Test',
+      });
+      await service.deleteTriageRule('r', adminActor);
+      expect(mockTriageRuleRepo.delete).toHaveBeenCalledWith('r');
+      expect(mockAuditService.log).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          action: 'DELETE_TRIAGE_RULE',
+          targetEntityId: 'r',
+          metadata: { symptomCode: rule.symptomCode },
+        }),
+      );
+    });
     it('creates a new triage rule', async () => {
       mockTriageRuleRepo.findOne.mockResolvedValueOnce(null);
       mockDepartmentRepo.findOne.mockResolvedValueOnce({ id: 'dept-2', code: 'P.102' });
@@ -430,6 +467,248 @@ describe('AdminService', () => {
       expect(mockAuditService.log).toHaveBeenCalledWith(
         expect.objectContaining({ action: 'CREATE_TRIAGE_RULE' }),
       );
+    });
+  });
+
+  describe('account handover', () => {
+    const user = { id: 'u', role: Role.NURSE, isActive: true, password: 'hidden' };
+    const grant = {
+      role: Role.ADMIN,
+      expectedRole: Role.NURSE,
+      roleChangeReason: ' promotion ',
+      handoverConfirmed: true,
+      confirmAdminGrant: true,
+    };
+    function setup(target: object = user, work: object = {}) {
+      const manager = {
+        query: async () => [work],
+        getRepository: (entity: unknown) => (entity === User ? mockUserRepo : mockSessionRepo),
+        update: jest.fn(async () => ({ affected: 1 })),
+        existsBy: async () => true,
+      };
+      mockUserRepo.manager.transaction = (fn: (m: typeof manager) => unknown) => fn(manager);
+      mockUserRepo.findOne.mockResolvedValueOnce(adminActor).mockResolvedValueOnce({ ...target });
+      return manager;
+    }
+    it.each([
+      [{ ...grant, expectedRole: Role.DOCTOR }, /đã thay đổi/],
+      [{ ...grant, roleChangeReason: ' ' }, /lý do/],
+      [{ ...grant, handoverConfirmed: false }, /bàn giao/],
+      [{ ...grant, confirmAdminGrant: false }, /xác nhận riêng/],
+    ] as const)('checks the old role and explicit consent for %j', async (dto, reason) => {
+      const manager = setup();
+      await expect(service.updateStaffUser('u', dto, adminActor)).rejects.toThrow(reason);
+      expect(manager.update).not.toHaveBeenCalled();
+      expect(mockAuditService.log).not.toHaveBeenCalled();
+    });
+    it('requires handover even on deactivation', async () => {
+      setup(user, { nurseVisits: 1 });
+      await expect(service.updateStaffUser('u', { isActive: false }, adminActor)).rejects.toThrow(
+        /sàng lọc/,
+      );
+      expect(mockSessionRepo.update).not.toHaveBeenCalled();
+    });
+    it('changes staff role, revokes sessions and omits the password from the result', async () => {
+      const manager = setup();
+      const saved = await service.updateStaffUser('u', grant, adminActor);
+      expect(saved.role).toBe(Role.ADMIN);
+      expect(saved).not.toHaveProperty('password');
+      expect(manager.update).toHaveBeenCalledWith(
+        expect.anything(),
+        { userId: 'u' },
+        { role: Role.ADMIN, specialtyId: null },
+      );
+      expect(mockSessionRepo.update).toHaveBeenCalledTimes(1);
+      expect(mockAuditService.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'CHANGE_USER_ROLE',
+          metadata: expect.objectContaining({ reason: 'promotion', adminGrantConfirmed: true }),
+        }),
+        manager,
+      );
+    });
+    it('requires a specialty to enable a doctor', async () => {
+      setup({ ...user, role: Role.DOCTOR, isActive: false });
+      await expect(service.updateStaffUser('u', { isActive: true }, adminActor)).rejects.toThrow(
+        /chuyên khoa/,
+      );
+    });
+    it('checks duplicate contacts after trimming and allows the current owner', async () => {
+      setup();
+      mockUserRepo.findOne.mockResolvedValueOnce(user).mockResolvedValueOnce({ id: 'other' });
+      await expect(
+        service.updateStaffUser(
+          'u',
+          { phone: ' 0901234567 ', nationalId: '123456789012' },
+          adminActor,
+        ),
+      ).rejects.toThrow(/CCCD/);
+      expect(mockUserRepo.findOne).toHaveBeenCalledWith({ where: { phone: '0901234567' } });
+      expect(mockUserRepo.save).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('diagnostic catalog', () => {
+    const input = { code: 'LAB_TEST', name: 'Test', departmentId: 'lab' };
+    const existing = { ...input, id: 'svc', revision: 2, isActive: true };
+    const changes = { name: 'New name', departmentId: 'lab', revision: 2, isActive: true };
+    const lab = { roomType: RoomType.LABORATORY, isActive: true };
+
+    function catalog(old: unknown, room: unknown = lab) {
+      const repo = {
+        findOne: jest.fn(async () => old),
+        create: (item: object) => item,
+        save: jest.fn(async (item: object) => ({ id: 'svc', revision: 1, ...item })),
+      };
+      const manager = {
+        getRepository: (entity: unknown) =>
+          entity === Department ? { findOne: async () => room } : repo,
+      };
+      mockDepartmentRepo.manager.transaction = (run: (m: typeof manager) => unknown) =>
+        run(manager);
+      return { repo, manager };
+    }
+
+    it('creates an active service and records its identifier in the same transaction', async () => {
+      const { manager } = catalog(null);
+      await expect(service.saveDiagnostic(input, adminActor)).resolves.toMatchObject({
+        ...input,
+        isActive: true,
+      });
+      expect(mockAuditService.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'CREATE_DIAGNOSTIC_SERVICE',
+          targetEntityId: 'svc',
+          actorId: adminActor.id,
+        }),
+        manager,
+      );
+    });
+    it.each([
+      null,
+      { ...lab, isActive: false },
+      { ...lab, archivedAt: new Date() },
+      { roomType: RoomType.CONSULTATION, isActive: true },
+    ])('rejects an unavailable laboratory %j', async (room) => {
+      const { repo } = catalog(null, room);
+      await expect(service.saveDiagnostic(input, adminActor)).rejects.toThrow(ConflictException);
+      expect(repo.save).not.toHaveBeenCalled();
+      expect(mockAuditService.log).not.toHaveBeenCalled();
+    });
+    it('rejects stale revisions and moves of services referenced by routing rules', async () => {
+      const { repo } = catalog({ ...existing, code: 'LAB_URINE' });
+      await expect(
+        service.saveDiagnostic({ ...changes, revision: 1 }, adminActor, 'svc'),
+      ).rejects.toThrow(/đã thay đổi/);
+      await expect(
+        service.saveDiagnostic({ ...changes, departmentId: 'other' }, adminActor, 'svc'),
+      ).rejects.toThrow(/không thể đổi phòng/);
+      expect(repo.save).not.toHaveBeenCalled();
+    });
+    it('allows retiring a service in a closed lab without moving it', async () => {
+      catalog(existing, null);
+      await expect(
+        service.saveDiagnostic({ ...changes, isActive: false }, adminActor, 'svc'),
+      ).resolves.toMatchObject({ code: input.code, isActive: false });
+    });
+    it('translates unique conflicts but propagates other persistence errors', async () => {
+      const { repo } = catalog(null);
+      repo.save
+        .mockRejectedValueOnce({ code: '23505' })
+        .mockRejectedValueOnce(new Error('offline'));
+      await expect(service.saveDiagnostic(input, adminActor)).rejects.toThrow(ConflictException);
+      await expect(service.saveDiagnostic(input, adminActor)).rejects.toThrow('offline');
+      expect(mockAuditService.log).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('report boundaries', () => {
+    const period = { startDate: '2026-12-31', endDate: '2026-12-31' };
+    it('applies the same local day to every source, using the station-specific timestamp', async () => {
+      await service.getDepartmentReports(period);
+      await service.getEtaPerformance(period);
+      await service.getTriageRiskReport(period);
+      await service.exportReportCsv({ ...period, departmentId: 'dept-1' });
+      for (const [builder, field] of [
+        [mockVisitRepo.createQueryBuilder.mock.results[0].value, 'visit.createdAt'],
+        [mockEtaForecastRepo.createQueryBuilder.mock.results[0].value, 'forecast.queuedAt'],
+        [mockVisitVitalRepo.createQueryBuilder.mock.results[0].value, 'vital.createdAt'],
+        [mockVisitRepo.createQueryBuilder.mock.results[1].value, 'visit.createdAt'],
+      ] as const) {
+        expect(builder.andWhere).toHaveBeenCalledWith(field + ' >= :startDate', {
+          startDate: new Date('2026-12-30T17:00Z'),
+        });
+        expect(builder.andWhere).toHaveBeenCalledWith(field + ' < :endDate', {
+          endDate: new Date('2026-12-31T17:00Z'),
+        });
+      }
+      expect(mockVisitRepo.createQueryBuilder.mock.results[1].value.andWhere).toHaveBeenCalledWith(
+        expect.stringContaining('visit.currentDepartmentId'),
+        { deptId: 'dept-1' },
+      );
+    });
+    it('counts the original room separately from the room that completed the visit', async () => {
+      expect(await service.getDepartmentReports({})).toEqual([
+        expect.objectContaining({
+          id: 'dept-1',
+          totalInitialVisits: 1,
+          totalCurrentVisits: 0,
+          completedVisits: 0,
+        }),
+        expect.objectContaining({
+          id: 'dept-2',
+          totalInitialVisits: 0,
+          totalCurrentVisits: 1,
+          completedVisits: 1,
+        }),
+      ]);
+    });
+    it('uses disjoint ETA buckets, cumulative accuracy and only evaluated forecasts', async () => {
+      const queuedAt = new Date('2026-12-31T01:00Z');
+      const builder = mockEtaForecastRepo.createQueryBuilder();
+      const rows = [3, 5, 10, 11].map((minutes) => ({
+        queuedAt,
+        estimatedStartAt: queuedAt,
+        actualStartedAt: new Date(+queuedAt + minutes * 60000),
+      }));
+      builder.getMany.mockResolvedValueOnce([
+        ...rows,
+        { queuedAt },
+        { queuedAt, actualStartedAt: queuedAt },
+      ]);
+      mockEtaForecastRepo.createQueryBuilder.mockReturnValueOnce(builder);
+      expect(await service.getEtaPerformance({})).toEqual({
+        totalForecasts: 6,
+        evaluatedCount: 4,
+        maeMinutes: 7.25,
+        avgActualWaitMinutes: 7.3,
+        avgEstimatedWaitMinutes: 0,
+        within3MinCount: 1,
+        within3MinRate: 25,
+        within5MinCount: 2,
+        within5MinRate: 50,
+        distribution: { under3Min: 1, from3To5Min: 1, from5To10Min: 1, over10Min: 1 },
+      });
+    });
+    it('keeps total forecasts and returns finite metrics before any actual start', async () => {
+      const builder = mockEtaForecastRepo.createQueryBuilder();
+      builder.getMany.mockResolvedValueOnce([{ actualStartedAt: null }]);
+      mockEtaForecastRepo.createQueryBuilder.mockReturnValueOnce(builder);
+      expect(await service.getEtaPerformance({})).toEqual({
+        totalForecasts: 1,
+        evaluatedCount: 0,
+        maeMinutes: 0,
+        avgActualWaitMinutes: 0,
+        avgEstimatedWaitMinutes: 0,
+        within3MinCount: 0,
+        within3MinRate: 0,
+        within5MinCount: 0,
+        within5MinRate: 0,
+        distribution: { under3Min: 0, from3To5Min: 0, from5To10Min: 0, over10Min: 0 },
+      });
+    });
+    it('groups staff counts as numbers', async () => {
+      expect((await service.getAdminStats()).users.byRole).toEqual({ DOCTOR: 10, NURSE: 15 });
     });
   });
 
@@ -593,6 +872,53 @@ describe('AdminService', () => {
       jest.setSystemTime(new Date('2026-12-04T00:00:00Z'));
     });
     afterEach(() => jest.useRealTimers());
+    it.each([
+      ['doctor', { id: 'busy' }, null, /Doctor already assigned/],
+      ['room', null, { id: 'busy' }, /Room already has/],
+    ] as const)(
+      'rejects the same %s in the same date and shift',
+      async (_, doctorBooking, roomBooking, reason) => {
+        mockDepartmentRepo.findOne.mockResolvedValueOnce({
+          id: 'room',
+          roomType: RoomType.CONSULTATION,
+          specialtyId: 'cardio',
+          isActive: true,
+        });
+        mockUserRepo.findOne.mockResolvedValueOnce({ id: 'doctor', specialtyId: 'cardio' });
+        mockScheduleRepo.findOne.mockResolvedValueOnce(doctorBooking);
+        if (!doctorBooking) mockScheduleRepo.findOne.mockResolvedValueOnce(roomBooking);
+        await expect(
+          service.createSchedule({
+            doctorId: 'doctor',
+            departmentCode: 'P.103',
+            shiftDate: '2026-12-05',
+            shiftType: ShiftType.MORNING,
+          }),
+        ).rejects.toThrow(reason);
+        const slot = { shiftDate: new Date('2026-12-05'), shiftType: ShiftType.MORNING };
+        expect(mockScheduleRepo.findOne).toHaveBeenCalledWith({
+          where: { doctorId: 'doctor', ...slot },
+        });
+        if (!doctorBooking)
+          expect(mockScheduleRepo.findOne).toHaveBeenCalledWith({
+            where: { departmentId: 'room', ...slot },
+          });
+        expect(mockScheduleRepo.save).not.toHaveBeenCalled();
+      },
+    );
+    it('scopes schedules to the selected day and room, reception shifts to the day', async () => {
+      await service.listSchedules('2026-12-05', 'P.103');
+      const doctors = mockScheduleRepo.createQueryBuilder.mock.results[0].value;
+      expect(doctors.andWhere).toHaveBeenCalledWith('schedule.shiftDate = :shiftDate', {
+        shiftDate: '2026-12-05',
+      });
+      expect(doctors.andWhere).toHaveBeenCalledWith('department.code = :code', { code: 'P.103' });
+      await service.listReceptionShifts('2026-12-05');
+      const shifts = mockReceptionShiftRepo.createQueryBuilder.mock.results[0].value;
+      expect(shifts.andWhere).toHaveBeenCalledWith('shift.shiftDate = :shiftDate', {
+        shiftDate: '2026-12-05',
+      });
+    });
     it.each([undefined, 8])(
       'creates a schedule with room default or explicit quota: %s',
       async (quota) => {
