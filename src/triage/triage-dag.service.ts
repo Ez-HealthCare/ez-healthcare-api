@@ -24,13 +24,14 @@ import { TriageRule } from './entities/triage-rule.entity';
 import { StepStatus } from '../visit/enums/step-status.enum';
 import { VisitStatus } from '../visit/enums/visit-status.enum';
 import { assertTransition } from '../visit/visit-state-machine';
+import type {
+  ClinicalOrderInput,
+  DagEdge,
+  PersistOrderStepsParams,
+  RequestedDiagnostic,
+} from './triage-dag.types';
 
-export interface DagEdge {
-  from: string;
-  to: string;
-  type: string;
-  reason: string;
-}
+export type { DagEdge } from './triage-dag.types';
 
 export function runKahnAlgorithm(
   vertices: string[],
@@ -89,19 +90,6 @@ export function runKahnAlgorithm(
     isAcyclic: true,
     sortedOrder: sorted,
   };
-}
-
-interface ClinicalOrderInput {
-  orders: string[];
-  workingDiagnosis?: string;
-  pregnancySuspected?: boolean;
-  symptoms?: string[];
-  doctorNotes?: string;
-}
-
-interface RequestedDiagnostic {
-  code: string;
-  service?: { code: string; name: string; room: string };
 }
 
 @Injectable()
@@ -415,21 +403,7 @@ export class TriageDagService {
     }).sortedOrder!;
   }
 
-  private async persistOrderAndSteps(
-    manager: EntityManager,
-    params: {
-      visit: Visit;
-      doctorId: string;
-      dto: ClinicalOrderInput;
-      clinicCode: string;
-      requested: RequestedDiagnostic[];
-      rooms: string[];
-      edges: DagEdge[];
-      deptMap: Map<string, Department>;
-      priorSteps: VisitStep[];
-      appendRound: boolean;
-    },
-  ) {
+  private async persistOrderAndSteps(manager: EntityManager, params: PersistOrderStepsParams) {
     const {
       visit,
       doctorId,
